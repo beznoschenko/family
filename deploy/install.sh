@@ -31,7 +31,7 @@ fi
 
 systemctl enable --now rodovid.service rodovid-backup.timer rodovid-update.timer
 sleep 2
-curl -fsS http://127.0.0.1:8810/api/me >/dev/null && echo "Сайт працює на 127.0.0.1:8810"
+python3 -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8810/api/me')" && echo "Сайт працює на 127.0.0.1:8810"
 
 # Own Tailscale device "rodovid" (separate from TeachHub); serve only, no Funnel: reachable just from your devices
 systemctl enable --now tailscaled-rodovid.service
