@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import io
+import ipaddress
 import json
 import os
 import re
@@ -104,11 +105,25 @@ def authed(req: Request):
     return ts.isdigit() and time.time() - int(ts) < SESSION_DAYS * 86400 and hmac.compare_digest(sig, _sign(ts, a["secret"]))
 
 
+# loopback = Tailscale serve proxy on the phone; 192.168.x.x = home Wi-Fi
+ALLOWED_NETS = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "192.168.0.0/16")]
+
+
+def _allowed_ip(host):
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(ip in n for n in ALLOWED_NETS if n.version == ip.version)
+
+
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.middleware("http")
 async def guard(req: Request, call_next):
+    if not _allowed_ip(req.client.host if req.client else ""):
+        return JSONResponse({"detail": "Доступ лише з домашньої мережі або Tailscale"}, status_code=403)
     p = req.url.path
     if (p.startswith("/api/") or p.startswith("/files/")) and p not in ("/api/login", "/api/me") and not authed(req):
         return JSONResponse({"detail": "Потрібен вхід"}, status_code=401)
@@ -587,4 +602,4 @@ if __name__ == "__main__":
         print("Пароль встановлено")
     else:
         import uvicorn
-        uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", 8810)))
+        uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 8810)))

@@ -11,11 +11,13 @@ import app as A  # noqa: E402
 import gedcom  # noqa: E402
 
 A.set_password("secret123")
-c = TestClient(A.app)
+c = TestClient(A.app, client=("127.0.0.1", 5000))
 
 
 def test_all():
     assert c.get("/api/trees").status_code == 401
+    assert TestClient(A.app, client=("8.8.8.8", 1)).get("/api/me").status_code == 403
+    assert TestClient(A.app, client=("192.168.3.20", 1)).get("/api/me").status_code == 200
     assert c.post("/api/login", json={"password": "bad"}).status_code == 401
     assert c.post("/api/login", json={"password": "secret123"}).status_code == 200
     tid = c.post("/api/trees", json={"name": "Моє"}).json()["id"]
