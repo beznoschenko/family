@@ -516,27 +516,37 @@ async def gedcom_import(file: UploadFile = File(...), name: str = Form("")):
             break
         except UnicodeDecodeError:
             continue
-    persons, families = gedcom.to_rows(gedcom.parse(text))
+    records = gedcom.parse(text)
+    persons, families = gedcom.to_rows(records)
+    head = next((r for r in records if r["tag"] == "HEAD"), None)
+    note = gedcom._val(head, "NOTE") if head else ""
+    if not name.strip() and note.startswith("Дерево: "):
+        name = note[len("Дерево: "):]
     if not persons:
         raise HTTPException(400, "У файлі не знайдено жодної людини")
     with db() as c:
         tid = insert(c, "trees", {"name": name.strip() or Path(file.filename or "Імпорт").stem, "created": time.time()})
         ids = {}
+        famc = {}
         for xref, p in persons.items():
             evs = p.pop("events")
+            famc[xref] = p.pop("famc")
+            p["facts"] = json.dumps(p["facts"], ensure_ascii=False)
             p["tree_id"] = tid
             ids[xref] = insert(c, "persons", p)
             for e in evs:
                 e["person_id"] = ids[xref]
                 insert(c, "events", e)
         for f in families:
-            kids = f.pop("children")
+            kids, fx = f.pop("children"), f.pop("xref")
             f["p1"], f["p2"] = ids.get(f["p1"]), ids.get(f["p2"])
+            f["facts"] = json.dumps(f["facts"], ensure_ascii=False)
             f["tree_id"] = tid
             fid = insert(c, "families", f)
             for k in kids:
                 if k in ids:
-                    c.execute("INSERT OR IGNORE INTO family_children(family_id, person_id) VALUES(?,?)", (fid, ids[k]))
+                    c.execute("INSERT OR IGNORE INTO family_children(family_id, person_id, conf) VALUES(?,?,?)",
+                              (fid, ids[k], famc[k].get(fx, "")))
         c.execute("UPDATE trees SET root_id=? WHERE id=?", (next(iter(ids.values())), tid))
     return {"id": tid, "persons": len(ids), "families": len(families)}
 

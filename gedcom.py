@@ -55,6 +55,13 @@ def _text(lines, level, tag, value):
         lines.append(f"{level + 1} CONT {r}")
 
 
+def _conf(lines, level, fact):
+    """Rodovid extension: confidence of a fact (c=підтверджено, p=ймовірно, u=не підтверджено)."""
+    c = (fact or {}).get("c") if isinstance(fact, dict) else fact
+    if c in ("c", "p", "u"):
+        lines.append(f"{level} _CONF {c}")
+
+
 def export(tree, persons, families):
     L = ["0 HEAD", "1 SOUR RODOVID", "1 GEDC", "2 VERS 5.5.1", "2 FORM LINEAGE-LINKED", "1 CHAR UTF-8",
          f"1 NOTE Дерево: {_esc(tree['name'])}"]
@@ -66,7 +73,7 @@ def export(tree, persons, families):
             if f.get(k):
                 fams_of.setdefault(f[k], []).append(f["id"])
         for c in f["children"]:
-            famc_of.setdefault(c["person_id"], []).append(f["id"])
+            famc_of.setdefault(c["person_id"], []).append((f["id"], c.get("conf")))
     for p in persons:
         L.append(f"0 {pid[p['id']]} INDI")
         given = " ".join(x for x in (p["given"], p["patronymic"]) if x)
@@ -78,6 +85,7 @@ def export(tree, persons, families):
         if p["maiden"]:
             L.append(f"1 NAME {_esc(given)} /{_esc(p['maiden'])}/")
             L.append("2 TYPE birth")
+            _conf(L, 2, p["facts"].get("maiden"))
         if p["sex"] in ("m", "f"):
             L.append(f"1 SEX {'M' if p['sex'] == 'm' else 'F'}")
         if p["birth_date"] or p["birth_place"]:
@@ -85,14 +93,17 @@ def export(tree, persons, families):
             if p["birth_date"]:
                 L.append(f"2 DATE {date_to_ged(p['birth_date'], p['birth_q'])}")
             _text(L, 2, "PLAC", p["birth_place"])
+            _conf(L, 2, p["facts"].get("birth"))
         if p["deceased"] or p["death_date"] or p["death_place"]:
             L.append("1 DEAT" + ("" if (p["death_date"] or p["death_place"]) else " Y"))
             if p["death_date"]:
                 L.append(f"2 DATE {date_to_ged(p['death_date'], p['death_q'])}")
             _text(L, 2, "PLAC", p["death_place"])
+            _conf(L, 2, p["facts"].get("death"))
         if p["burial_place"]:
             L.append("1 BURI")
             _text(L, 2, "PLAC", p["burial_place"])
+            _conf(L, 2, p["facts"].get("burial"))
         for e in p.get("events", []):
             L.append("1 EVEN" + (f" {_esc(e['descr'])}" if e["descr"] and "\n" not in e["descr"] else ""))
             _text(L, 2, "TYPE", e["type"] or "Подія")
@@ -101,9 +112,11 @@ def export(tree, persons, families):
             _text(L, 2, "PLAC", e["place"])
             if e["descr"] and "\n" in e["descr"]:
                 _text(L, 2, "NOTE", e["descr"])
+            _conf(L, 2, e["conf"])
         _text(L, 1, "NOTE", p["bio"])
-        for fid in famc_of.get(p["id"], []):
+        for fid, conf in famc_of.get(p["id"], []):
             L.append(f"1 FAMC @F{fid}@")
+            _conf(L, 2, conf)
         for fid in fams_of.get(p["id"], []):
             L.append(f"1 FAMS @F{fid}@")
     sex = {p["id"]: p["sex"] for p in persons}
@@ -129,6 +142,7 @@ def export(tree, persons, families):
             if f["marriage_date"]:
                 L.append(f"2 DATE {date_to_ged(f['marriage_date'], f['marriage_q'])}")
             _text(L, 2, "PLAC", f["marriage_place"])
+            _conf(L, 2, f["facts"].get("marriage"))
         if f["divorce_date"]:
             L.append("1 DIV")
             L.append(f"2 DATE {date_to_ged(f['divorce_date'], f['divorce_q'])}")
@@ -178,7 +192,7 @@ def to_rows(records):
             names = [c for c in r["children"] if c["tag"] == "NAME"]
             p = dict(surname="", given="", patronymic="", maiden="", sex="", birth_date="", birth_q="exact",
                      death_date="", death_q="exact", deceased=0, birth_place="", death_place="",
-                     burial_place="", bio="", events=[])
+                     burial_place="", bio="", events=[], facts={}, famc={})
             for i, n in enumerate(names):
                 m = re.match(r"([^/]*)(?:/([^/]*)/)?(.*)", n["value"])
                 full = (m.group(1) or "").strip()
@@ -195,6 +209,8 @@ def to_rows(records):
                     p["surname"] = sn
                 elif typ in ("birth", "maiden") and sn and sn != p["surname"]:
                     p["maiden"] = sn
+                    if _val(n, "_CONF"):
+                        p["facts"]["maiden"] = {"c": _val(n, "_CONF")}
                 elif typ == "married" and sn:
                     p["maiden"], p["surname"] = p["surname"], sn
             sx = _val(r, "SEX").upper()
@@ -207,12 +223,16 @@ def to_rows(records):
                     p[f"{key}_place"] = _val(ev, "PLAC")
                     if tag == "DEAT":
                         p["deceased"] = 1
+                    if _val(ev, "_CONF"):
+                        p["facts"][key] = {"c": _val(ev, "_CONF")}
                     raw = _val(ev, "DATE")
                     if raw and not p[f"{key}_date"]:
                         p["bio"] += f"{'Народження' if key == 'birth' else 'Смерть'}: {raw}\n"
             bu = _sub(r, "BURI")
             if bu:
                 p["burial_place"] = _val(bu, "PLAC")
+                if _val(bu, "_CONF"):
+                    p["facts"]["burial"] = {"c": _val(bu, "_CONF")}
             notes = [c["value"] for c in r["children"] if c["tag"] == "NOTE" and not c["value"].startswith("@")]
             p["bio"] = (p["bio"] + "\n\n".join(notes)).strip()
             for c in r["children"]:
@@ -223,11 +243,13 @@ def to_rows(records):
                     if _val(c, "NOTE"):
                         descr = (descr + "\n" + _val(c, "NOTE")).strip()
                     p["events"].append(dict(type=typ or "Подія", date=d, date_q=q or "exact",
-                                            place=_val(c, "PLAC"), descr=descr))
+                                            place=_val(c, "PLAC"), descr=descr, conf=_val(c, "_CONF")))
+                elif c["tag"] == "FAMC" and _val(c, "_CONF"):
+                    p["famc"][c["value"].strip()] = _val(c, "_CONF")
             if r["xref"]:
                 persons[r["xref"]] = p
         elif r["tag"] == "FAM":
-            f = dict(p1=_val(r, "HUSB") or None, p2=_val(r, "WIFE") or None,
+            f = dict(xref=r["xref"], facts={}, p1=_val(r, "HUSB") or None, p2=_val(r, "WIFE") or None,
                      children=[c["value"].strip() for c in r["children"] if c["tag"] == "CHIL"],
                      marriage_date="", marriage_q="exact", marriage_place="", divorce_date="", divorce_q="exact")
             if not f["p1"]:
@@ -237,6 +259,8 @@ def to_rows(records):
                 f["marriage_date"], q = ged_to_date(_val(ma, "DATE"))
                 f["marriage_q"] = q or "exact"
                 f["marriage_place"] = _val(ma, "PLAC")
+                if _val(ma, "_CONF"):
+                    f["facts"]["marriage"] = {"c": _val(ma, "_CONF")}
             dv = _sub(r, "DIV")
             if dv:
                 f["divorce_date"], q = ged_to_date(_val(dv, "DATE"))

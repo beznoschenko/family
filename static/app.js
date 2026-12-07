@@ -68,7 +68,7 @@ function ageInfo(p) {
   const approx = p.birth_q === 'about' || b.length < 10 || (dead && (p.death_q === 'about' || end.length < 10));
   let years = +end.slice(0, 4) - +b.slice(0, 4);
   if (b.length >= 7 && end.length >= 7 && (end.slice(5) < b.slice(5))) years--; // birthday not reached yet
-  return years < 0 ? null : { years, approx, dead };
+  return years < 0 || (!dead && years > 110) ? null : { years, approx, dead }; // >110 and alive = death just not recorded
 }
 function ageText(p) {
   const a = ageInfo(p); if (!a) return '';

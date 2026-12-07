@@ -23,7 +23,7 @@ def test_all():
     tid = c.post("/api/trees", json={"name": "Моє"}).json()["id"]
     p = lambda **kw: c.post(f"/api/trees/{tid}/persons", json=kw).json()["id"]
     me = p(surname="Петрова", given="Валентина", patronymic="Анатоліївна", maiden="Безнощенко", sex="f",
-           birth_date="1997-02-12", birth_place="Світловодськ")
+           birth_date="1997-02-12", birth_place="Світловодськ", facts={"birth": {"c": "c"}})
     dad = p(surname="Безнощенко", given="Анатолій", sex="m", birth_date="1957-12-06")
     mom = p(surname="Безнощенко", given="Ірина", sex="f", birth_date="1960-10-20")
     sava = p(surname="Безнощенко", given="Сава", sex="m", birth_date="1900", birth_q="about", death_date="1943")
@@ -44,12 +44,15 @@ def test_all():
 
     ged = c.get(f"/api/trees/{tid}/gedcom").text
     assert "1 NAME Валентина Анатоліївна /Петрова/" in ged and "2 TYPE birth" in ged and "ABT 1900" in ged
-    r = c.post("/api/import/gedcom", files={"file": ("x.ged", ged.encode(), "text/plain")}, data={"name": "Копія"}).json()
+    r = c.post("/api/import/gedcom", files={"file": ("x.ged", ged.encode(), "text/plain")}, data={"name": ""}).json()
     assert r["persons"] == 4 and r["families"] == 1
+    assert c.get("/api/trees").json()[-1]["name"] == "Моє"  # name restored from the file
     d2 = c.get(f"/api/trees/{r['id']}/data").json()
     v = next(x for x in d2["persons"] if x["given"] == "Валентина")
     assert (v["patronymic"], v["maiden"], v["birth_date"]) == ("Анатоліївна", "Безнощенко", "1997-02-12")
     assert v["events"][0]["type"] == "Хрещення"
+    assert v["facts"]["birth"]["c"] == "c"
+    assert d2["families"][0]["children"][0]["conf"] == "c"
     assert gedcom.ged_to_date("ABT 1900") == ("1900", "about")
     assert gedcom.ged_to_date("5 JUN 1930") == ("1930-06-05", "exact")
     assert gedcom.ged_to_date("BET 1880 AND 1886") == ("1880", "about")
