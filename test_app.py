@@ -54,6 +54,8 @@ def test_all():
     assert v["facts"]["birth"]["c"] == "c"
     assert d2["families"][0]["children"][0]["conf"] == "c"
     assert gedcom.ged_to_date("ABT 1900") == ("1900", "about")
+    assert gedcom.date_to_ged("--11-26", "exact") == "(26 NOV)" and gedcom.ged_to_date("(26 NOV)") == ("--11-26", "exact")
+    assert c.post(f"/api/trees/{tid}/persons", json={"given": "X", "birth_date": "--11-26"}).status_code == 200
     assert gedcom.ged_to_date("5 JUN 1930") == ("1930-06-05", "exact")
     assert gedcom.ged_to_date("BET 1880 AND 1886") == ("1880", "about")
 

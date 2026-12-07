@@ -41,19 +41,22 @@ function parseDate(s) {
   let m, y, mo, d;
   if ((m = s.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})$/))) [, d, mo, y] = m;
   else if ((m = s.match(/^(\d{1,2})[.\/-](\d{4})$/))) [, mo, y] = m;
+  else if ((m = s.match(/^(\d{1,2})[.\/](\d{1,2})$/))) [, d, mo] = m; // day and month, year unknown
   else if ((m = s.match(/^(\d{4})$/))) [, y] = m;
   else if ((m = s.match(/^(\d{4})-(\d{2})(?:-(\d{2}))?$/))) [, y, mo, d] = m;
   else return null;
   if (mo && (+mo < 1 || +mo > 12)) return null;
   if (d && (+d < 1 || +d > 31)) return null;
+  if (!y) return `--${pad(mo)}-${pad(d)}`;
   return y + (mo ? '-' + pad(mo) : '') + (d ? '-' + pad(d) : '');
 }
 function fmtDate(d, q) {
   if (!d) return '';
+  if (d.startsWith('--')) return (q === 'about' ? 'бл. ' : '') + `${d.slice(5)}.${d.slice(2, 4)}`;
   const [y, m, dd] = d.split('-');
   return (q === 'about' ? 'бл. ' : '') + (dd ? `${dd}.${m}.${y}` : m ? `${m}.${y}` : y);
 }
-const yr = (d, q) => (d ? (q === 'about' ? '~' : '') + d.slice(0, 4) : '');
+const yr = (d, q) => (!d ? '' : d.startsWith('--') ? fmtDate(d, q) : (q === 'about' ? '~' : '') + d.slice(0, 4));
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const isDead = p => !!(p.deceased || p.death_date);
 function plural(n) {
@@ -61,10 +64,11 @@ function plural(n) {
   return a === 1 && b !== 11 ? 'рік' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'роки' : 'років';
 }
 function ageInfo(p) {
-  if (!p.birth_date) return null;
+  if (!p.birth_date || p.birth_date.startsWith('--')) return null;
   const dead = isDead(p);
   if (dead && !p.death_date) return null;
   const end = p.death_date || todayISO(), b = p.birth_date;
+  if (end.startsWith('--')) return null;
   const approx = p.birth_q === 'about' || b.length < 10 || (dead && (p.death_q === 'about' || end.length < 10));
   let years = +end.slice(0, 4) - +b.slice(0, 4);
   if (b.length >= 7 && end.length >= 7 && (end.slice(5) < b.slice(5))) years--; // birthday not reached yet
@@ -732,12 +736,12 @@ function askText(title, label, value, onOk) {
 }
 
 function dateInput(id, value, q, label) {
-  return `<label for="${id}">${label}</label><input id="${id}" value="${esc(fmtDate(value))}" placeholder="дд.мм.рррр, мм.рррр або рррр" inputmode="numeric">
+  return `<label for="${id}">${label}</label><input id="${id}" value="${esc(fmtDate(value))}" placeholder="дд.мм.рррр, дд.мм, мм.рррр або рррр" inputmode="numeric">
     <label class="inline"><input type="checkbox" id="${id}_q" ${q === 'about' ? 'checked' : ''}> приблизно</label>`;
 }
 function readDate(id) {
   const raw = $('#' + id).value, d = parseDate(raw);
-  if (d === null) throw new Error(`Не розумію дату «${raw}». Приклади: 05.06.1930, 06.1930, 1930`);
+  if (d === null) throw new Error(`Не розумію дату «${raw}». Приклади: 05.06.1930, 05.06 (без року), 06.1930, 1930`);
   return [d, $('#' + id + '_q').checked ? 'about' : 'exact'];
 }
 function srcOptions(files, sel) {
@@ -910,7 +914,7 @@ function newPersonFields(pre) {
     <div><label for="n_sex">Стать</label><select id="n_sex"><option value="">невідомо</option><option value="m" ${pre.sex === 'm' ? 'selected' : ''}>чоловіча</option><option value="f" ${pre.sex === 'f' ? 'selected' : ''}>жіноча</option></select></div></div>
     ${dateInput('n_birth', '', '', 'Дата народження')}
     <label for="n_place">Місце народження</label><input id="n_place">
-    <label for="n_death">Дата смерті (якщо помер)</label><input id="n_death" placeholder="дд.мм.рррр, мм.рррр або рррр"><input type="checkbox" id="n_death_q" hidden>`;
+    <label for="n_death">Дата смерті (якщо помер)</label><input id="n_death" placeholder="дд.мм.рррр, дд.мм, мм.рррр або рррр"><input type="checkbox" id="n_death_q" hidden>`;
 }
 async function createFromFields() {
   const [birth_date, birth_q] = readDate('n_birth'), [death_date] = readDate('n_death');

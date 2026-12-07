@@ -10,6 +10,8 @@ EVENT_TAGS = {"CHR": "Хрещення", "BAPM": "Хрещення", "MILI": "В
 def date_to_ged(d, q):
     if not d:
         return ""
+    if d.startswith("--"):  # no year: GEDCOM needs a date phrase in parentheses
+        return f"({int(d[5:])} {MONTHS[int(d[2:4]) - 1]})"
     parts = d.split("-")
     out = parts[0]
     if len(parts) >= 2:
@@ -22,6 +24,9 @@ def date_to_ged(d, q):
 def ged_to_date(s):
     """Returns (iso_like, qualifier). Unparseable -> ('', '')."""
     s = re.sub(r"@#D[A-Z ]+@", "", (s or "").upper()).strip()
+    m = re.fullmatch(r"\((\d{1,2}) ([A-Z]{3})\)", s)
+    if m and m.group(2) in MONTHS:
+        return f"--{MONTHS.index(m.group(2)) + 1:02d}-{int(m.group(1)):02d}", "exact"
     about = False
     m = re.match(r"(ABT|ABOUT|EST|CAL|BEF|AFT|BET|FROM|TO|INT)\.?\s+(.*)", s)
     if m:
