@@ -39,8 +39,17 @@ fi
 systemctl enable --now rodovid-backup.timer rodovid-update.timer
 systemctl enable rodovid.service
 systemctl restart rodovid.service   # restart, so a re-run picks up the new port/settings
-sleep 2
-python3 -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8820/api/me')" && echo "Сайт працює на 127.0.0.1:8820"
+# the old phone needs a while to import FastAPI: wait up to 60 s
+python3 - <<'PY' || { echo "Сайт не відповідає. Журнал:"; journalctl -u rodovid -n 30 --no-pager; }
+import time, urllib.request
+for _ in range(60):
+    try:
+        urllib.request.urlopen("http://127.0.0.1:8820/api/me"); print("Сайт працює на 127.0.0.1:8820"); break
+    except OSError:
+        time.sleep(1)
+else:
+    raise SystemExit(1)
+PY
 
 # Own Tailscale device "rodovid" (separate from TeachHub); serve only, no Funnel: reachable just from your devices
 systemctl enable --now tailscaled-rodovid.service
