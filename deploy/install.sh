@@ -24,14 +24,23 @@ cp "$APP"/deploy/*.service "$APP"/deploy/*.timer /etc/systemd/system/
 [ -f /etc/rodovid.env ] || printf '# Куди копіювати щоденний бекап (порожньо = тільки на телефоні)\nRCLONE_REMOTE=\n# Шлях до rclone.conf, якщо він не в /root/.config/rclone/\nRCLONE_CONFIG=\n' > /etc/rodovid.env
 systemctl daemon-reload
 
+# firewall: persistent file for reboots + live rule now (only if missing, so re-runs don't duplicate it)
+if command -v nft >/dev/null; then
+  mkdir -p /etc/nftables.d && cp "$APP/deploy/rodovid.nft" /etc/nftables.d/60_rodovid.nft
+  nft list chain inet filter input 2>/dev/null | grep -q '"rodovid (LAN)"' || \
+    nft add rule inet filter input ip saddr 192.168.0.0/16 tcp dport 8820 accept comment '"rodovid (LAN)"'
+fi
+
 if [ ! -f "$DATA/auth.json" ]; then
   echo "Встановіть пароль для входу на сайт:"
   su -s /bin/sh rodovid -c "RODOVID_DATA=$DATA $APP/.venv/bin/python $APP/app.py setpass"
 fi
 
-systemctl enable --now rodovid.service rodovid-backup.timer rodovid-update.timer
+systemctl enable --now rodovid-backup.timer rodovid-update.timer
+systemctl enable rodovid.service
+systemctl restart rodovid.service   # restart, so a re-run picks up the new port/settings
 sleep 2
-python3 -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8810/api/me')" && echo "Сайт працює на 127.0.0.1:8810"
+python3 -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8820/api/me')" && echo "Сайт працює на 127.0.0.1:8820"
 
 # Own Tailscale device "rodovid" (separate from TeachHub); serve only, no Funnel: reachable just from your devices
 systemctl enable --now tailscaled-rodovid.service
@@ -41,5 +50,5 @@ if ! $TS status >/dev/null 2>&1; then
   echo "Відкрийте посилання нижче й увійдіть тим самим акаунтом Tailscale, що й на телефоні:"
   $TS up --hostname=rodovid
 fi
-$TS serve --bg --https=443 http://127.0.0.1:8810
+$TS serve --bg --https=443 http://127.0.0.1:8820
 echo "Готово. Адреса: https://$($TS status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')/"

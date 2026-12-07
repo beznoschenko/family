@@ -8,7 +8,7 @@ User=rodovid
 Group=rodovid
 WorkingDirectory=/opt/rodovid
 Environment=RODOVID_DATA=/var/lib/rodovid
-Environment=PORT=8810
+Environment=PORT=8820
 Environment=HOST=0.0.0.0
 ExecStart=/opt/rodovid/.venv/bin/python app.py
 Restart=on-failure

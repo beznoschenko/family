@@ -15,9 +15,9 @@ sudo sh /opt/rodovid/deploy/install.sh
 - створює користувача `rodovid`, дані в `/var/lib/rodovid`;
 - ставить залежності у `/opt/rodovid/.venv`;
 - просить пароль для входу на сайт;
-- запускає службу `rodovid` на `127.0.0.1:8810`;
+- запускає службу `rodovid` на `127.0.0.1:8820`;
 - створює окремий пристрій Tailscale «rodovid» (другий `tailscaled` у режимі userspace, TeachHub не зачіпає) і відкриває сайт тільки для ваших пристроїв: `https://rodovid.mink-procyon.ts.net/` (без Funnel, з інтернету недоступний). Під час першого запуску покаже посилання `login.tailscale.com/...` — увійдіть тим самим акаунтом;
-- відкриває сайт і в домашній мережі: `http://192.168.3.56:8810` (інші адреси, крім домашньої мережі й Tailscale, сервер відхиляє);
+- відкриває сайт і в домашній мережі: `http://192.168.3.56:8820` (інші адреси, крім домашньої мережі й Tailscale, сервер відхиляє);
 - вмикає щоденний бекап (03:40, 7 останніх копій у `/var/backups/rodovid`) і щогодинне оновлення коду з GitHub.
 
 Якщо репозиторій приватний, налаштуйте для `/opt/rodovid` ключ розгортання (deploy key), як для інших сервісів на телефоні.
@@ -36,6 +36,6 @@ sudo su -s /bin/sh rodovid -c "RODOVID_DATA=/var/lib/rodovid /opt/rodovid/.venv/
 ```sh
 pip install -r requirements.txt
 python3 app.py setpass      # пароль
-python3 app.py              # http://127.0.0.1:8810
+python3 app.py              # http://127.0.0.1:8820
 python3 test_app.py         # самоперевірка сервера
 ```

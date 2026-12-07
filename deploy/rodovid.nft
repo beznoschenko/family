@@ -1,0 +1,6 @@
+# Rodovid: home LAN may open the site on 8820 (Tailscale goes through loopback)
+table inet filter {
+	chain input {
+		ip saddr 192.168.0.0/16 tcp dport 8820 accept comment "rodovid (LAN)"
+	}
+}
