@@ -266,7 +266,10 @@ function layout(vis) {
 // ---------- svg rendering ----------
 const SVG_CSS = `
 .card{cursor:pointer}.card .bg{fill:#fff;stroke:#ddd6c9;stroke-width:1}.card:hover .bg{stroke:#6f8a3c;stroke-width:1.5}
-.card.root .bg{stroke:#556b2f;stroke-width:2.5}.card.dead .bg{fill:#f3f0ea}
+.card.m .bg{fill:#edf3fb;stroke:#9dbbe0}.card.f .bg{fill:#fcf0f5;stroke:#e3afc6}
+.card.dead .bg{fill:#f3f0ea}.card.m.dead .bg{fill:#e7ebf0}.card.f.dead .bg{fill:#f1e7eb}
+.card:hover .bg{stroke:#6f8a3c;stroke-width:1.5}.card.root .bg{stroke:#556b2f;stroke-width:2.5}
+.sx{font:700 17px system-ui,sans-serif}.sx.m{fill:#3e6fa8}.sx.f{fill:#b0507a}
 .nm{font:650 13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#2b2a27}
 .sm{font:11.5px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#7a756c}
 .ini{font:600 15px system-ui,sans-serif;fill:#fff}.ini.big{font-size:24px}
@@ -393,6 +396,10 @@ function catSVG(p, b, L, imgHref) {
       `</g><path d="M${x + 9},${y + 7}l1,8l6,-3z M${x + 41},${y + 7}l-1,8l-6,-3z" fill="#f2a7b5" opacity=".8"/>`;
   }
   s += `<rect x="${x + 13}" y="${y + 48}" width="24" height="4" rx="2" fill="${sexColor(p)}"/>`; // collar = sex
+  // shape as well as colour, so sex is readable without telling blue from pink
+  if (p.sex === 'm') s += `<path d="M${x + 25},${y + 50}l-7,-4.5v9zM${x + 25},${y + 50}l7,-4.5v9z" fill="#3e6fa8" stroke="#fff" stroke-width=".8"/><circle cx="${x + 25}" cy="${y + 50}" r="2" fill="#2c5585"/>`;
+  if (p.sex === 'f') { const bx = x + (lion ? 40 : 39), by = y + (lion ? 6 : 8);
+    s += `<path d="M${bx},${by}l-7,-5.5v11zM${bx},${by}l7,-5.5v11z" fill="#e0679a" stroke="#fff" stroke-width=".8"/><circle cx="${bx}" cy="${by}" r="2.2" fill="#b0507a"/>`; }
   const cx = b.x + b.w / 2, line = (cls, yy, t, n) => (t ? `<text class="${cls}" x="${cx}" y="${b.y + yy}" text-anchor="middle">${esc(trunc(t, n))}</text>` : '');
   s += line('cn', 66, p.given || p.surname || '?', 13) + line('cs', 77, p.surname, 14) + line('cs', 88, years(p).replace('нар. ', ''), 15);
   if (['birth', 'death'].some(k => ['p', 'u'].includes(p.facts?.[k]?.c))) s += `<text class="q" x="${b.x + 4}" y="${b.y + 12}">?</text>`;
@@ -404,11 +411,13 @@ function cardSVG(p, b, L, imgHref) {
   const dead = isDead(p), root = p.id === S.tree.root_id;
   const unsure = ['birth', 'death'].some(k => ['p', 'u'].includes(p.facts?.[k]?.c));
   const age = ageText(p), yrs = years(p);
-    let s = `<g class="card${dead ? ' dead' : ''}${root ? ' root' : ''}" data-pid="${p.id}">` +
+  const sx = p.sex === 'm' || p.sex === 'f' ? ' ' + p.sex : '';
+  let s = `<g class="card${sx}${dead ? ' dead' : ''}${root ? ' root' : ''}" data-pid="${p.id}">` +
     `<title>${esc(fullName(p))}${p.birth_place ? '\n' + esc(p.birth_place) : ''}</title>` +
     `<rect class="bg" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="9"/>`;
   if (S.mode === 'h') {
-    s += `<rect x="${b.x}" y="${b.y + 8}" width="4" height="${b.h - 16}" rx="2" fill="${sexColor(p)}"/>`;
+    s += `<rect x="${b.x}" y="${b.y + 6}" width="6" height="${b.h - 12}" rx="3" fill="${sexColor(p)}"/>`;
+    if (sx) s += `<text class="sx${sx}" x="${b.x + b.w - 13}" y="${b.y + 18}" text-anchor="middle">${p.sex === 'm' ? '♂' : '♀'}</text>`;
     s += photoSVG(p, b.x + 31, b.y + b.h / 2, 20, imgHref(p), false);
     const tx = b.x + 59;
     s += `<text class="nm" x="${tx}" y="${b.y + 19}">${esc(trunc([p.surname, p.given].filter(Boolean).join(' ') || 'Без імені', 22))}</text>`;
@@ -417,14 +426,15 @@ function cardSVG(p, b, L, imgHref) {
     s += `<text class="sm" x="${tx}" y="${b.y + 51}">${esc(trunc([yrs, age].filter(Boolean).join(' · '), 27))}</text>`;
   } else {
     const cx = b.x + b.w / 2;
-    s += `<rect x="${b.x + 10}" y="${b.y}" width="${b.w - 20}" height="4" rx="2" fill="${sexColor(p)}"/>`;
+    s += `<rect x="${b.x + 10}" y="${b.y}" width="${b.w - 20}" height="6" rx="3" fill="${sexColor(p)}"/>`;
+    if (sx) s += `<text class="sx${sx}" x="${b.x + 14}" y="${b.y + 22}" text-anchor="middle">${p.sex === 'm' ? '♂' : '♀'}</text>`;
     s += photoSVG(p, cx, b.y + 52, 38, imgHref(p), true);
     const line = (cls, y, t, n) => `<text class="${cls}" x="${cx}" y="${b.y + y}" text-anchor="middle">${esc(trunc(t, n))}</text>`;
     s += line('nm', 110, p.surname || 'Без імені', 20) + line('nm', 126, p.given, 20) + line('sm', 142, p.patronymic, 24);
     if (p.maiden && p.maiden !== p.surname) s += line('sm', 157, `дів. ${p.maiden}`, 24);
     s += line('sm', 176, yrs, 24) + line('sm', 192, age || p.birth_place || '', 24);
   }
-  if (unsure) s += `<text class="q" x="${b.x + b.w - 14}" y="${b.y + 16}"><title>Є непідтверджені дати</title>?</text>`;
+  if (unsure) s += `<text class="q" x="${b.x + b.w - (S.mode === 'h' && sx ? 28 : 14)}" y="${b.y + 17}"><title>Є непідтверджені дати</title>?</text>`;
   s += toggleSVG(p, b, L, 'up') + toggleSVG(p, b, L, 'down');
   return s + '</g>';
 }
