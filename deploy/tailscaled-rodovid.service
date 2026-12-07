@@ -1,0 +1,13 @@
+[Unit]
+Description=Tailscale node for Rodovid (own address)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/sbin/tailscaled --tun=userspace-networking --statedir=/var/lib/tailscale-rodovid --socket=/run/tailscale-rodovid/tailscaled.sock --port=0
+StateDirectory=tailscale-rodovid
+RuntimeDirectory=tailscale-rodovid
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -16,7 +16,7 @@ sudo sh /opt/rodovid/deploy/install.sh
 - ставить залежності у `/opt/rodovid/.venv`;
 - просить пароль для входу на сайт;
 - запускає службу `rodovid` на `127.0.0.1:8810`;
-- відкриває сайт через Tailscale тільки для ваших пристроїв: `https://<телефон>.ts.net:8444` (без Funnel, з інтернету недоступний);
+- створює окремий пристрій Tailscale «rodovid» (другий `tailscaled` у режимі userspace, TeachHub не зачіпає) і відкриває сайт тільки для ваших пристроїв: `https://rodovid.mink-procyon.ts.net/` (без Funnel, з інтернету недоступний). Під час першого запуску покаже посилання `login.tailscale.com/...` — увійдіть тим самим акаунтом;
 - вмикає щоденний бекап (03:40, 7 останніх копій у `/var/backups/rodovid`) і щогодинне оновлення коду з GitHub.
 
 Якщо репозиторій приватний, налаштуйте для `/opt/rodovid` ключ розгортання (deploy key), як для інших сервісів на телефоні.
@@ -27,6 +27,8 @@ sudo sh /opt/rodovid/deploy/install.sh
 ```sh
 sudo su -s /bin/sh rodovid -c "RODOVID_DATA=/var/lib/rodovid /opt/rodovid/.venv/bin/python /opt/rodovid/app.py setpass"
 ```
+
+Після встановлення в https://login.tailscale.com/admin/machines біля **rodovid** натисніть **⋯ → Disable key expiry**.
 
 ## Локальний запуск
 

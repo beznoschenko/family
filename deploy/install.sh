@@ -3,7 +3,6 @@
 set -eu
 APP=/opt/rodovid
 DATA=/var/lib/rodovid
-HTTPS_PORT=8444
 
 [ "$(id -u)" = 0 ] || { echo "Запустіть через sudo"; exit 1; }
 [ -f "$APP/app.py" ] || { echo "Спершу склонуйте репозиторій у $APP"; exit 1; }
@@ -34,6 +33,13 @@ systemctl enable --now rodovid.service rodovid-backup.timer rodovid-update.timer
 sleep 2
 curl -fsS http://127.0.0.1:8810/api/me >/dev/null && echo "Сайт працює на 127.0.0.1:8810"
 
-# tailnet only (no Funnel): reachable just from your own devices
-tailscale serve --bg --https=$HTTPS_PORT http://127.0.0.1:8810
-echo "Готово. Адреса: https://$(tailscale status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))'):$HTTPS_PORT"
+# Own Tailscale device "rodovid" (separate from TeachHub); serve only, no Funnel: reachable just from your devices
+systemctl enable --now tailscaled-rodovid.service
+TS="tailscale --socket=/run/tailscale-rodovid/tailscaled.sock"
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/tailscale-rodovid/tailscaled.sock ] && break; sleep 1; done
+if ! $TS status >/dev/null 2>&1; then
+  echo "Відкрийте посилання нижче й увійдіть тим самим акаунтом Tailscale, що й на телефоні:"
+  $TS up --hostname=rodovid
+fi
+$TS serve --bg --https=443 http://127.0.0.1:8810
+echo "Готово. Адреса: https://$($TS status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')/"
