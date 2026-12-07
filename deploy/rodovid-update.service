@@ -1,0 +1,7 @@
+[Unit]
+Description=Rodovid code update
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/rodovid/deploy/rodovid-update.sh

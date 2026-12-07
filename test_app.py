@@ -1,0 +1,70 @@
+"""Self-check: python3 -m pytest -q test_app.py  (or just: python3 test_app.py)"""
+import io
+import os
+import tempfile
+import zipfile
+
+os.environ["RODOVID_DATA"] = tempfile.mkdtemp()
+from fastapi.testclient import TestClient  # noqa: E402
+
+import app as A  # noqa: E402
+import gedcom  # noqa: E402
+
+A.set_password("secret123")
+c = TestClient(A.app)
+
+
+def test_all():
+    assert c.get("/api/trees").status_code == 401
+    assert c.post("/api/login", json={"password": "bad"}).status_code == 401
+    assert c.post("/api/login", json={"password": "secret123"}).status_code == 200
+    tid = c.post("/api/trees", json={"name": "Моє"}).json()["id"]
+    p = lambda **kw: c.post(f"/api/trees/{tid}/persons", json=kw).json()["id"]
+    me = p(surname="Петрова", given="Валентина", patronymic="Анатоліївна", maiden="Безнощенко", sex="f",
+           birth_date="1997-02-12", birth_place="Світловодськ")
+    dad = p(surname="Безнощенко", given="Анатолій", sex="m", birth_date="1957-12-06")
+    mom = p(surname="Безнощенко", given="Ірина", sex="f", birth_date="1960-10-20")
+    sava = p(surname="Безнощенко", given="Сава", sex="m", birth_date="1900", birth_q="about", death_date="1943")
+    assert c.get(f"/api/trees").json()[0]["root_id"] == me
+    f = c.post(f"/api/trees/{tid}/families", json={"p1": dad, "p2": mom, "children": [me],
+                                                    "marriage_date": "1990"}).json()["id"]
+    c.put(f"/api/families/{f}/children/{me}", json={"conf": "c"})
+    assert c.post(f"/api/trees/{tid}/persons", json={"birth_date": "12.02.1997"}).status_code == 400
+    c.post(f"/api/persons/{me}/events", json={"type": "Хрещення", "date": "1997-03"})
+    up = c.post(f"/api/persons/{me}/files", files={"file": ("a.txt", b"hello", "text/plain")},
+                data={"caption": "Свідоцтво", "kind": "doc"})
+    aid = up.json()["id"]
+    assert c.get(f"/files/{aid}").content == b"hello"
+    d = c.get(f"/api/trees/{tid}/data").json()
+    sv = next(x for x in d["persons"] if x["id"] == sava)
+    assert sv["deceased"] == 1  # auto from death date
+    assert d["families"][0]["children"][0]["conf"] == "c"
+
+    ged = c.get(f"/api/trees/{tid}/gedcom").text
+    assert "1 NAME Валентина Анатоліївна /Петрова/" in ged and "2 TYPE birth" in ged and "ABT 1900" in ged
+    r = c.post("/api/import/gedcom", files={"file": ("x.ged", ged.encode(), "text/plain")}, data={"name": "Копія"}).json()
+    assert r["persons"] == 4 and r["families"] == 1
+    d2 = c.get(f"/api/trees/{r['id']}/data").json()
+    v = next(x for x in d2["persons"] if x["given"] == "Валентина")
+    assert (v["patronymic"], v["maiden"], v["birth_date"]) == ("Анатоліївна", "Безнощенко", "1997-02-12")
+    assert v["events"][0]["type"] == "Хрещення"
+    assert gedcom.ged_to_date("ABT 1900") == ("1900", "about")
+    assert gedcom.ged_to_date("5 JUN 1930") == ("1930-06-05", "exact")
+    assert gedcom.ged_to_date("BET 1880 AND 1886") == ("1880", "about")
+
+    bk = c.get("/api/backup").content
+    assert "rodovid.db" in zipfile.ZipFile(io.BytesIO(bk)).namelist()
+    c.delete(f"/api/trees/{tid}")
+    assert len(c.get("/api/trees").json()) == 1
+    assert c.post("/api/restore", files={"file": ("b.zip", bk, "application/zip")}).status_code == 200
+    assert len(c.get("/api/trees").json()) == 2
+    assert c.get(f"/files/{aid}").content == b"hello"
+
+    c.delete(f"/api/persons/{dad}")
+    fams = c.get(f"/api/trees/{tid}/data").json()["families"]
+    assert fams[0]["p1"] is None and fams[0]["p2"] == mom  # family kept: mother + child remain
+
+
+if __name__ == "__main__":
+    test_all()
+    print("OK")

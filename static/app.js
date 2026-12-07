@@ -1,0 +1,1040 @@
+'use strict';
+/* Родовід — клієнт. Без зовнішніх бібліотек. */
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const app = $('#app'), drawer = $('#drawer'), modal = $('#modal');
+
+const S = {
+  trees: [], tree: null, persons: [], families: [], P: new Map(),
+  spouseFams: new Map(), parentFams: new Map(),
+  mode: 'h', viewRoot: null, up: new Set(), down: new Set(),
+  view: { k: 1, tx: 0, ty: 0 }, layout: null, openPid: null,
+};
+
+// ---------- api ----------
+async function api(method, url, body, isForm) {
+  const opt = { method, credentials: 'same-origin', headers: {} };
+  if (body !== undefined) {
+    if (isForm) opt.body = body;
+    else { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
+  }
+  const r = await fetch(url, opt);
+  if (r.status === 401 && url !== '/api/login') { showLogin(); throw new Error('Потрібен вхід'); }
+  const data = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
+  if (!r.ok) throw new Error(data?.detail || `Помилка ${r.status}`);
+  return data;
+}
+function toast(msg, ms = 3200) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms);
+}
+async function guarded(fn) {
+  try { return await fn(); } catch (e) { if (e.message !== 'Потрібен вхід') toast(e.message || String(e)); }
+}
+
+// ---------- dates & names ----------
+const pad = n => String(n).padStart(2, '0');
+function parseDate(s) {
+  s = (s || '').trim(); if (!s) return '';
+  let m, y, mo, d;
+  if ((m = s.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})$/))) [, d, mo, y] = m;
+  else if ((m = s.match(/^(\d{1,2})[.\/-](\d{4})$/))) [, mo, y] = m;
+  else if ((m = s.match(/^(\d{4})$/))) [, y] = m;
+  else if ((m = s.match(/^(\d{4})-(\d{2})(?:-(\d{2}))?$/))) [, y, mo, d] = m;
+  else return null;
+  if (mo && (+mo < 1 || +mo > 12)) return null;
+  if (d && (+d < 1 || +d > 31)) return null;
+  return y + (mo ? '-' + pad(mo) : '') + (d ? '-' + pad(d) : '');
+}
+function fmtDate(d, q) {
+  if (!d) return '';
+  const [y, m, dd] = d.split('-');
+  return (q === 'about' ? 'бл. ' : '') + (dd ? `${dd}.${m}.${y}` : m ? `${m}.${y}` : y);
+}
+const yr = (d, q) => (d ? (q === 'about' ? '~' : '') + d.slice(0, 4) : '');
+const todayISO = () => new Date().toISOString().slice(0, 10);
+const isDead = p => !!(p.deceased || p.death_date);
+function plural(n) {
+  const a = n % 10, b = n % 100;
+  return a === 1 && b !== 11 ? 'рік' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'роки' : 'років';
+}
+function ageInfo(p) {
+  if (!p.birth_date) return null;
+  const dead = isDead(p);
+  if (dead && !p.death_date) return null;
+  const end = p.death_date || todayISO(), b = p.birth_date;
+  const approx = p.birth_q === 'about' || b.length < 10 || (dead && (p.death_q === 'about' || end.length < 10));
+  let years = +end.slice(0, 4) - +b.slice(0, 4);
+  if (b.length >= 7 && end.length >= 7 && (end.slice(5) < b.slice(5))) years--; // birthday not reached yet
+  return years < 0 ? null : { years, approx, dead };
+}
+function ageText(p) {
+  const a = ageInfo(p); if (!a) return '';
+  const n = `${a.approx ? '~' : ''}${a.years} ${plural(a.years)}`;
+  return a.dead ? `${p.sex === 'f' ? 'прожила' : p.sex === 'm' ? 'прожив' : 'прожив(ла)'} ${n}` : n;
+}
+const fullName = p => [p.surname, p.given, p.patronymic].filter(Boolean).join(' ') || 'Без імені';
+function years(p) {
+  const b = yr(p.birth_date, p.birth_q), d = yr(p.death_date, p.death_q);
+  if (isDead(p)) return `${b || '?'} – ${d || '?'}`;
+  return b ? `нар. ${b}` : '';
+}
+function lifeLine(p) {
+  const b = fmtDate(p.birth_date, p.birth_q), d = fmtDate(p.death_date, p.death_q);
+  if (isDead(p)) return `${b || '?'} – ${d || '?'}`;
+  return b ? `нар. ${b}` : '';
+}
+const initials = p => ((p.given || '')[0] || '') + ((p.surname || '')[0] || '') || '?';
+const sexColor = p => (p.sex === 'm' ? '#3e6fa8' : p.sex === 'f' ? '#b0507a' : '#8a8a8a');
+function photoOf(p) {
+  const f = p.photo_id && p.files.find(x => x.id === p.photo_id);
+  if (!f) return null;
+  if (f.has_thumb) return `/files/${f.id}?thumb=1`;
+  return (f.mime || '').startsWith('image/') ? `/files/${f.id}` : null;
+}
+const CONF = { c: 'підтверджено', p: 'ймовірно', u: 'не підтверджено' };
+function fileById(id) {
+  for (const p of S.persons) { const f = p.files.find(x => x.id === id); if (f) return f; }
+  return null;
+}
+function badge(fact) {
+  if (!fact) return '';
+  let s = fact.c ? `<span class="badge ${fact.c}">${CONF[fact.c]}</span>` : '';
+  const f = fact.src && fileById(+fact.src);
+  if (f) s += ` <a href="/files/${f.id}" target="_blank" title="Джерело: ${esc(f.caption || f.orig_name)}">📎</a>`;
+  return s;
+}
+
+// ---------- graph index ----------
+function index() {
+  S.P = new Map(S.persons.map(p => [p.id, p]));
+  S.spouseFams = new Map(); S.parentFams = new Map();
+  const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
+  for (const f of S.families) {
+    for (const k of ['p1', 'p2']) if (f[k]) push(S.spouseFams, f[k], f);
+    for (const c of f.children) push(S.parentFams, c.person_id, { f, conf: c.conf, src: c.src });
+  }
+}
+const partnerOf = (f, p) => (f.p1 === p ? f.p2 : f.p1);
+const parentsOf = p => (S.parentFams.get(p) || []).flatMap(x => [x.f.p1, x.f.p2]).filter(Boolean);
+const childrenOf = p => (S.spouseFams.get(p) || []).flatMap(f => f.children.map(c => c.person_id));
+const spousesOf = p => (S.spouseFams.get(p) || []).map(f => partnerOf(f, p)).filter(Boolean);
+
+function siblings(p) {
+  const pf = (S.parentFams.get(p) || []).map(x => x.f);
+  const full = new Set(), half = new Set();
+  pf.forEach(f => f.children.forEach(c => c.person_id !== p && full.add(c.person_id)));
+  const pfIds = new Set(pf.map(f => f.id));
+  parentsOf(p).forEach(par => (S.spouseFams.get(par) || []).forEach(f => {
+    if (!pfIds.has(f.id)) f.children.forEach(c => !full.has(c.person_id) && c.person_id !== p && half.add(c.person_id));
+  }));
+  return { full: [...full], half: [...half] };
+}
+
+// ---------- visibility (collapse / expand) ----------
+function computeVisible() {
+  const root = S.viewRoot, vis = new Set([root]), q = [root];
+  const add = x => { if (x && S.P.has(x) && !vis.has(x)) { vis.add(x); q.push(x); } };
+  while (q.length) {
+    const p = q.shift();
+    spousesOf(p).forEach(add);
+    if (S.up.has(p)) parentsOf(p).forEach(add);
+    if (S.down.has(p)) childrenOf(p).forEach(add);
+  }
+  return vis;
+}
+function walk(start, next) {
+  const out = new Set(), st = [start];
+  while (st.length) for (const x of next(st.pop())) if (x !== S.viewRoot && !out.has(x)) { out.add(x); st.push(x); }
+  return out;
+}
+function collapseUp(p) {
+  S.up.delete(p);
+  for (const a of walk(p, parentsOf)) { S.up.delete(a); S.down.delete(a); }
+}
+function collapseDown(p) {
+  S.down.delete(p);
+  for (const d of walk(p, childrenOf)) { S.down.delete(d); S.up.delete(d); }
+}
+function expandAll() { S.persons.forEach(p => { S.up.add(p.id); S.down.add(p.id); }); }
+function collapseAll() { S.up.clear(); S.down.clear(); }
+function saveViewState() {
+  try {
+    localStorage.setItem('rodovid:' + S.tree.id, JSON.stringify({
+      mode: S.mode, viewRoot: S.viewRoot, up: [...S.up], down: [...S.down],
+    }));
+  } catch (e) { /* storage unavailable: state just isn't remembered */ }
+}
+function loadViewState() {
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem('rodovid:' + S.tree.id)); } catch (e) { /* ignore */ }
+  S.mode = st?.mode || S.mode || 'h';
+  S.viewRoot = st && S.P.has(st.viewRoot) ? st.viewRoot : S.tree.root_id;
+  if (!S.P.has(S.viewRoot)) S.viewRoot = S.persons[0]?.id ?? null;
+  if (st) { S.up = new Set(st.up); S.down = new Set(st.down); } else { S.up = new Set(); S.down = new Set(); expandAll(); }
+}
+
+// ---------- layout ----------
+const DIM = { h: { W: 236, H: 62, gapIn: 6, gapU: 22, LG: 90 }, v: { W: 150, H: 206, gapIn: 12, gapU: 40, LG: 84 } };
+
+function arrangeUnit(comp) {
+  if (comp.length === 1) return comp;
+  const sexRank = x => ({ m: 0, '': 1, f: 2 }[S.P.get(x).sex] ?? 1);
+  if (comp.length === 2) return comp.sort((a, b) => sexRank(a) - sexRank(b));
+  const inComp = new Set(comp);
+  const deg = x => spousesOf(x).filter(s => inComp.has(s)).length;
+  const center = comp.reduce((a, b) => (deg(b) > deg(a) ? b : a));
+  const fams = (S.spouseFams.get(center) || []).filter(f => inComp.has(partnerOf(f, center)))
+    .sort((a, b) => (a.marriage_date || '9999').localeCompare(b.marriage_date || '9999'));
+  const sp = fams.map(f => partnerOf(f, center));
+  const rest = comp.filter(x => x !== center && !sp.includes(x));
+  return [sp[0], center, ...sp.slice(1), ...rest];
+}
+
+function layout(vis) {
+  const root = S.viewRoot, gen = new Map([[root, 0]]), order = [root], q = [root];
+  while (q.length) {
+    const p = q.shift(), g = gen.get(p);
+    const set = (x, v) => { if (vis.has(x) && !gen.has(x)) { gen.set(x, v); q.push(x); order.push(x); } };
+    spousesOf(p).forEach(x => set(x, g));
+    parentsOf(p).forEach(x => set(x, g - 1));
+    childrenOf(p).forEach(x => set(x, g + 1));
+  }
+  const d = DIM[S.mode], sS = S.mode === 'h' ? d.H : d.W, sG = S.mode === 'h' ? d.W : d.H;
+  const unitOf = new Map(), layers = new Map();
+  for (const p of order) {
+    if (unitOf.has(p)) continue;
+    const g = gen.get(p), comp = [], st = [p], seen = new Set([p]);
+    while (st.length) {
+      const x = st.pop(); comp.push(x);
+      for (const s of spousesOf(x)) if (vis.has(s) && gen.get(s) === g && !seen.has(s) && !unitOf.has(s)) { seen.add(s); st.push(s); }
+    }
+    const u = { members: arrangeUnit(comp), x: 0 };
+    u.members.forEach(m => unitOf.set(m, u));
+    if (!layers.has(g)) layers.set(g, []);
+    layers.get(g).push(u);
+  }
+  const uw = u => u.members.length * sS + (u.members.length - 1) * d.gapIn;
+  const off = i => i * (sS + d.gapIn);
+  const gs = [...layers.keys()].sort((a, b) => a - b);
+  const pos = new Map();
+  const setUnit = (u, x) => { u.x = x; u.members.forEach((m, i) => pos.set(m, x + off(i))); };
+  const placeLayer = g => { let x = 0; for (const u of layers.get(g)) { setUnit(u, x); x += uw(u) + d.gapU; } };
+  gs.forEach(placeLayer);
+  const center = m => pos.get(m) + sS / 2;
+  const nb = (m, dir) => (dir < 0 ? parentsOf(m) : childrenOf(m)).filter(x => vis.has(x) && gen.get(x) === gen.get(m) + dir);
+  const desire = (u, dir) => {
+    let sum = 0, n = 0;
+    u.members.forEach((m, i) => {
+      const ns = nb(m, dir);
+      if (ns.length) { sum += ns.reduce((a, x) => a + center(x), 0) / ns.length - sS / 2 - off(i); n++; }
+    });
+    return n ? sum / n : null;
+  };
+  const sweeps = fn => { for (let it = 0; it < 5; it++) { gs.slice(1).forEach(g => fn(g, -1)); gs.slice(0, -1).reverse().forEach(g => fn(g, 1)); } };
+  // 1) order units in each layer by barycenter of their relatives
+  sweeps((g, dir) => {
+    const us = layers.get(g);
+    us.forEach(u => { const v = desire(u, dir); u.key = v == null ? u.x : v; });
+    us.sort((a, b) => a.key - b.key); placeLayer(g);
+  });
+  // 2) pull units toward relatives while keeping order and spacing
+  sweeps((g, dir) => {
+    const us = layers.get(g), n = us.length;
+    const want = us.map(u => { const v = desire(u, dir); return v == null ? u.x : v; });
+    const L = [], R = [];
+    for (let i = 0; i < n; i++) L[i] = i ? Math.max(want[i], L[i - 1] + uw(us[i - 1]) + d.gapU) : want[i];
+    for (let i = n - 1; i >= 0; i--) R[i] = i < n - 1 ? Math.min(want[i], R[i + 1] - uw(us[i]) - d.gapU) : want[i];
+    let prev = -Infinity;
+    us.forEach((u, i) => { const x = Math.max((L[i] + R[i]) / 2, prev); setUnit(u, x); prev = x + uw(u) + d.gapU; });
+  });
+  let minS = Infinity; pos.forEach(v => (minS = Math.min(minS, v)));
+  const box = new Map();
+  for (const [p, s] of pos) {
+    const gp = (gen.get(p) - gs[0]) * (sG + d.LG), ss = s - minS;
+    box.set(p, S.mode === 'h' ? { x: gp, y: ss, w: d.W, h: d.H } : { x: ss, y: gp, w: d.W, h: d.H });
+  }
+  return { box, vis };
+}
+
+// ---------- svg rendering ----------
+const SVG_CSS = `
+.card{cursor:pointer}.card .bg{fill:#fff;stroke:#ddd6c9;stroke-width:1}.card:hover .bg{stroke:#6f8a3c;stroke-width:1.5}
+.card.root .bg{stroke:#556b2f;stroke-width:2.5}.card.dead .bg{fill:#f3f0ea}
+.nm{font:650 13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#2b2a27}
+.sm{font:11.5px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#7a756c}
+.ini{font:600 15px system-ui,sans-serif;fill:#fff}.ini.big{font-size:24px}
+.q{font:700 12px system-ui,sans-serif;fill:#b8860b}
+.tg{cursor:pointer}.tg circle{fill:#fff;stroke:#556b2f;stroke-width:1.3}.tg:hover circle{fill:#eef2e6}.tg path{stroke:#556b2f;stroke-width:1.8;fill:none}
+.ln{fill:none;stroke:#9b937f;stroke-width:1.6}.ln.p{stroke-dasharray:2 4}.ln.u{stroke-dasharray:6 4;stroke:#c2a0a0}.ln.div{stroke-dasharray:4 4}
+.ttl{font:650 22px system-ui,sans-serif;fill:#2b2a27}`;
+
+const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+const pt = (g, s) => (S.mode === 'h' ? `${g},${s}` : `${s},${g}`);
+const geo = b => (S.mode === 'h'
+  ? { g0: b.x, g1: b.x + b.w, s0: b.y, sS: b.h }
+  : { g0: b.y, g1: b.y + b.h, s0: b.x, sS: b.w });
+
+function edgesSVG(L) {
+  let out = '';
+  // families whose child lines share a gap get their own lane, so lines from different marriages don't merge
+  const lanes = new Map(), laneOf = new Map();
+  for (const f of S.families) {
+    const ps = [f.p1, f.p2].filter(x => x && L.box.has(x));
+    if (!ps.length || !f.children.some(c => L.box.has(c.person_id))) continue;
+    const g = geo(L.box.get(ps[0])), key = Math.round(g.g1);
+    if (!lanes.has(key)) lanes.set(key, []);
+    lanes.get(key).push({ f, s: ps.reduce((a, p) => { const q = geo(L.box.get(p)); return a + q.s0 + q.sS / 2; }, 0) / ps.length });
+  }
+  lanes.forEach(arr => { arr.sort((a, b) => a.s - b.s); arr.forEach((x, i) => laneOf.set(x.f.id, [i, arr.length])); });
+  for (const f of S.families) {
+    const partners = [f.p1, f.p2].filter(x => x && L.box.has(x));
+    if (!partners.length) continue;
+    const kids = f.children.filter(c => L.box.has(c.person_id));
+    if (partners.length === 1 && !kids.length) continue;
+    const gs = partners.map(p => geo(L.box.get(p)));
+    const bg = Math.max(...gs.map(g => g.g1)) + 12;
+    const cls = f.divorce_date ? 'ln div' : 'ln';
+    const sc = gs.map(g => g.s0 + g.sS / 2);
+    gs.forEach((g, i) => (out += `<path class="${cls}" d="M${pt(g.g1, sc[i])}L${pt(bg, sc[i])}"/>`));
+    if (partners.length === 2) out += `<path class="${cls}" d="M${pt(bg, sc[0])}L${pt(bg, sc[1])}"/>`;
+    if (!kids.length) continue;
+    const a = sc.reduce((x, y) => x + y, 0) / sc.length;
+    const kg = kids.map(c => ({ c, g: geo(L.box.get(c.person_id)) }));
+    const cg = Math.min(...kg.map(k => k.g.g0));
+    const [li, ln] = laneOf.get(f.id) || [0, 1];
+    const mid = cg > bg ? bg + (cg - bg) * (li + 1) / (ln + 1) : bg;
+    const ks = kg.map(k => k.g.s0 + k.g.sS / 2);
+    out += `<path class="ln" d="M${pt(bg, a)}L${pt(mid, a)}M${pt(mid, Math.min(a, ...ks))}L${pt(mid, Math.max(a, ...ks))}"/>`;
+    kg.forEach((k, i) => (out += `<path class="ln ${k.c.conf === 'u' || k.c.conf === 'p' ? k.c.conf : ''}" d="M${pt(mid, ks[i])}L${pt(k.g.g0, ks[i])}"/>`));
+  }
+  return out;
+}
+
+function toggleSVG(p, b, L, which) {
+  const has = which === 'up' ? parentsOf(p.id).length : childrenOf(p.id).length;
+  if (!has) return '';
+  const rel = which === 'up' ? parentsOf(p.id) : childrenOf(p.id);
+  const open = rel.every(x => L.vis.has(x));
+  const g = geo(b), gg = which === 'up' ? g.g0 : g.g1, ss = g.s0 + g.sS * 0.82;
+  const [cx, cy] = pt(gg, ss).split(',').map(Number);
+  const title = which === 'up' ? (open ? 'Сховати предків' : 'Показати батьків') : (open ? 'Сховати нащадків' : 'Показати дітей');
+  const icon = open ? `M${cx - 4},${cy}h8` : `M${cx - 4},${cy}h8M${cx},${cy - 4}v8`;
+  return `<g class="tg" data-tg="${which}:${p.id}"><title>${title}</title><circle cx="${cx}" cy="${cy}" r="9"/><path d="${icon}"/></g>`;
+}
+
+function photoSVG(p, cx, cy, r, href, big) {
+  const id = `c${p.id}`;
+  if (href) return `<clipPath id="${id}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath>` +
+    `<image href="${esc(href)}" x="${cx - r}" y="${cy - r}" width="${2 * r}" height="${2 * r}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/>`;
+  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${sexColor(p)}" opacity=".75"/>` +
+    `<text class="ini${big ? ' big' : ''}" x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central">${esc(initials(p))}</text>`;
+}
+
+function cardSVG(p, b, L, imgHref) {
+  const dead = isDead(p), root = p.id === S.tree.root_id;
+  const unsure = ['birth', 'death'].some(k => ['p', 'u'].includes(p.facts?.[k]?.c));
+  const age = ageText(p), yrs = years(p);
+    let s = `<g class="card${dead ? ' dead' : ''}${root ? ' root' : ''}" data-pid="${p.id}">` +
+    `<title>${esc(fullName(p))}${p.birth_place ? '\n' + esc(p.birth_place) : ''}</title>` +
+    `<rect class="bg" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="9"/>`;
+  if (S.mode === 'h') {
+    s += `<rect x="${b.x}" y="${b.y + 8}" width="4" height="${b.h - 16}" rx="2" fill="${sexColor(p)}"/>`;
+    s += photoSVG(p, b.x + 31, b.y + b.h / 2, 20, imgHref(p), false);
+    const tx = b.x + 59;
+    s += `<text class="nm" x="${tx}" y="${b.y + 19}">${esc(trunc([p.surname, p.given].filter(Boolean).join(' ') || 'Без імені', 22))}</text>`;
+    const l2 = [p.patronymic, p.maiden && p.maiden !== p.surname ? `дів. ${p.maiden}` : ''].filter(Boolean).join(', ');
+    s += `<text class="sm" x="${tx}" y="${b.y + 35}">${esc(trunc(l2, 27))}</text>`;
+    s += `<text class="sm" x="${tx}" y="${b.y + 51}">${esc(trunc([yrs, age].filter(Boolean).join(' · '), 27))}</text>`;
+  } else {
+    const cx = b.x + b.w / 2;
+    s += `<rect x="${b.x + 10}" y="${b.y}" width="${b.w - 20}" height="4" rx="2" fill="${sexColor(p)}"/>`;
+    s += photoSVG(p, cx, b.y + 52, 38, imgHref(p), true);
+    const line = (cls, y, t, n) => `<text class="${cls}" x="${cx}" y="${b.y + y}" text-anchor="middle">${esc(trunc(t, n))}</text>`;
+    s += line('nm', 110, p.surname || 'Без імені', 20) + line('nm', 126, p.given, 20) + line('sm', 142, p.patronymic, 24);
+    if (p.maiden && p.maiden !== p.surname) s += line('sm', 157, `дів. ${p.maiden}`, 24);
+    s += line('sm', 176, yrs, 24) + line('sm', 192, age || p.birth_place || '', 24);
+  }
+  if (unsure) s += `<text class="q" x="${b.x + b.w - 14}" y="${b.y + 16}"><title>Є непідтверджені дати</title>?</text>`;
+  s += toggleSVG(p, b, L, 'up') + toggleSVG(p, b, L, 'down');
+  return s + '</g>';
+}
+
+function treeSVGInner(L, imgHref) {
+  let cards = '';
+  for (const [pid, b] of L.box) cards += cardSVG(S.P.get(pid), b, L, imgHref);
+  return edgesSVG(L) + cards;
+}
+function bbox(L) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  L.box.forEach(b => { x0 = Math.min(x0, b.x - 26); y0 = Math.min(y0, b.y - 26); x1 = Math.max(x1, b.x + b.w + 26); y1 = Math.max(y1, b.y + b.h + 26); });
+  return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
+}
+
+// ---------- views: login & trees ----------
+function showLogin() {
+  drawer.hidden = true; modal.hidden = true;
+  app.innerHTML = `<div class="center"><form class="login" id="lf">
+    <h1>Родовід</h1><label for="pw">Пароль</label>
+    <input id="pw" type="password" autocomplete="current-password" required autofocus>
+    <div class="err" id="lerr"></div><button class="primary" style="width:100%">Увійти</button></form></div>`;
+  $('#lf').onsubmit = async e => {
+    e.preventDefault();
+    try { await api('POST', '/api/login', { password: $('#pw').value }); route(); }
+    catch (err) { $('#lerr').textContent = err.message; }
+  };
+}
+
+async function showTrees() {
+  drawer.hidden = true;
+  S.trees = await api('GET', '/api/trees');
+  app.innerHTML = `<div class="page">
+    <div class="topline"><h1>Мої родоводи</h1><button class="primary" id="newTree">+ Нове дерево</button><button class="ghost" id="logout">Вийти</button></div>
+    <div class="trees">${S.trees.map(t => `<div class="tree-card" data-open="${t.id}">
+      <h3>${esc(t.name)}</h3><div class="muted">${t.count} ${t.count % 10 === 1 && t.count % 100 !== 11 ? 'людина' : [2, 3, 4].includes(t.count % 10) && ![12, 13, 14].includes(t.count % 100) ? 'людини' : 'людей'}</div>
+      <div class="acts"><button data-ren="${t.id}">Перейменувати</button><button class="danger" data-del="${t.id}">Видалити</button></div></div>`).join('')
+      || '<p class="muted">Ще немає жодного дерева. Створіть нове або імпортуйте файл GEDCOM.</p>'}</div>
+    <div class="box"><h2>Імпорт GEDCOM</h2><p class="muted" style="margin-top:0">Файл .ged з FamilySearch, MyHeritage, Ancestry тощо стане новим деревом.</p>
+      <div class="row"><input id="gedName" placeholder="Назва дерева (необов'язково)" style="max-width:260px"><input id="gedFile" type="file" accept=".ged,.gedcom,text/plain" style="max-width:280px"><button id="gedGo">Імпортувати</button></div></div>
+    <div class="box"><h2>Резервна копія</h2><p class="muted" style="margin-top:0">Архів з усіма деревами, фото й документами.</p>
+      <div class="row"><a href="/api/backup"><button>Завантажити копію</button></a>
+      <label class="inline" style="margin:0"><span>Відновити з копії:</span><input id="restFile" type="file" accept=".zip" style="max-width:240px"></label></div></div>
+  </div>`;
+  $('#newTree').onclick = () => askText('Нове дерево', 'Назва', '', async name => {
+    const r = await api('POST', '/api/trees', { name }); location.hash = `#/t/${r.id}`;
+  });
+  $('#logout').onclick = () => guarded(async () => { await api('POST', '/api/logout'); showLogin(); });
+  $$('[data-open]').forEach(el => (el.onclick = () => (location.hash = `#/t/${el.dataset.open}`)));
+  $$('[data-ren]').forEach(el => (el.onclick = e => {
+    e.stopPropagation(); const t = S.trees.find(x => x.id === +el.dataset.ren);
+    askText('Перейменувати дерево', 'Назва', t.name, async name => { await api('PATCH', `/api/trees/${t.id}`, { name }); showTrees(); });
+  }));
+  $$('[data-del]').forEach(el => (el.onclick = e => {
+    e.stopPropagation(); const t = S.trees.find(x => x.id === +el.dataset.del);
+    const typed = prompt(`Видалити дерево «${t.name}» разом з усіма людьми й файлами? Це не можна скасувати.\nВведіть назву дерева для підтвердження:`);
+    if (typed === t.name) guarded(async () => { await api('DELETE', `/api/trees/${t.id}`); toast('Дерево видалено'); showTrees(); });
+    else if (typed !== null) toast('Назва не збігається, дерево не видалено');
+  }));
+  $('#gedGo').onclick = () => guarded(async () => {
+    const f = $('#gedFile').files[0]; if (!f) return toast('Оберіть файл .ged');
+    const fd = new FormData(); fd.append('file', f); fd.append('name', $('#gedName').value);
+    const r = await api('POST', '/api/import/gedcom', fd, true);
+    toast(`Імпортовано: ${r.persons} людей, ${r.families} сімей`); location.hash = `#/t/${r.id}`;
+  });
+  $('#restFile').onchange = e => guarded(async () => {
+    const f = e.target.files[0]; if (!f) return;
+    if (!confirm('Відновити дані з копії? Усі поточні дерева буде замінено вмістом архіву (стара версія збережеться на сервері).')) return;
+    const fd = new FormData(); fd.append('file', f);
+    await api('POST', '/api/restore', fd, true); toast('Дані відновлено'); showTrees();
+  });
+}
+
+// ---------- tree view ----------
+async function loadTree(tid) {
+  const d = await api('GET', `/api/trees/${tid}/data`);
+  S.tree = d.tree; S.persons = d.persons; S.families = d.families; index();
+}
+async function reload(anchor) {
+  await loadTree(S.tree.id);
+  if (!S.P.has(S.viewRoot)) S.viewRoot = S.tree.root_id;
+  if (!$('#svg')) return showTree(S.tree.id);
+  draw(anchor);
+  if (S.openPid && S.P.has(S.openPid)) openPerson(S.openPid); else closeDrawer();
+}
+
+async function showTree(tid) {
+  await loadTree(tid);
+  loadViewState();
+  app.innerHTML = `<div class="tv">
+    <div class="toolbar">
+      <button class="ghost" id="back" title="До списку дерев">←</button>
+      <div class="title">${esc(S.tree.name)}</div>
+      <div class="seg"><button data-mode="h">Горизонтально</button><button data-mode="v">Картки</button></div>
+      <button id="colAll" title="Залишити тільки центральну людину">Згорнути все</button>
+      <button id="expAll">Розгорнути все</button>
+      <div class="search"><input id="q" placeholder="Пошук людини…" autocomplete="off"><div class="res" id="qres" hidden></div></div>
+      <button id="exp">Експорт ▾</button>
+    </div>
+    <div class="canvas" id="cv"><svg id="svg" xmlns="http://www.w3.org/2000/svg"><style>${SVG_CSS}</style><g id="vp"></g></svg>
+      <div class="zoom"><button id="zin" title="Збільшити">+</button><button id="zout" title="Зменшити">−</button><button id="zfit" title="Вмістити все" style="font-size:15px">⤢</button></div>
+      <div class="empty" id="empty" hidden><div><p class="muted">У дереві ще немає людей.</p><button class="primary" id="first">+ Додати першу людину</button></div></div>
+    </div></div>`;
+  $('#back').onclick = () => (location.hash = '#/');
+  $$('[data-mode]').forEach(b => (b.onclick = () => { S.mode = b.dataset.mode; draw(); fit(); }));
+  $('#colAll').onclick = () => { collapseAll(); draw(); fit(); };
+  $('#expAll').onclick = () => { expandAll(); draw(); fit(); };
+  $('#zin').onclick = () => zoomAt(1.25); $('#zout').onclick = () => zoomAt(0.8); $('#zfit').onclick = fit;
+  $('#exp').onclick = e => exportMenu(e.currentTarget);
+  $('#first').onclick = () => newPersonModal('Перша людина', {}, async pid => { S.viewRoot = pid; await reload(); fit(); openPerson(pid); });
+  setupSearch(); setupPanZoom();
+  draw(); fit();
+}
+
+function draw(anchor) {
+  $$('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
+  const empty = !S.persons.length;
+  $('#empty').hidden = !empty;
+  if (empty) { $('#vp').innerHTML = ''; S.layout = null; return; }
+  let before = null;
+  if (anchor && S.layout?.box.has(anchor)) before = S.layout.box.get(anchor);
+  const L = layout(computeVisible());
+  S.layout = L;
+  $('#vp').innerHTML = treeSVGInner(L, photoOf);
+  if (before && L.box.has(anchor)) { // keep the clicked card where it was on screen
+    const a = L.box.get(anchor);
+    S.view.tx += (before.x - a.x) * S.view.k; S.view.ty += (before.y - a.y) * S.view.k;
+    applyView();
+  }
+  saveViewState();
+}
+function applyView() { $('#vp').setAttribute('transform', `translate(${S.view.tx},${S.view.ty}) scale(${S.view.k})`); }
+function fit() {
+  if (!S.layout) return;
+  const bb = bbox(S.layout), cv = $('#cv').getBoundingClientRect();
+  const k = Math.min(cv.width / bb.w, cv.height / bb.h, 1.3) * 0.94;
+  S.view = { k, tx: cv.width / 2 - (bb.x0 + bb.w / 2) * k, ty: cv.height / 2 - (bb.y0 + bb.h / 2) * k };
+  applyView();
+}
+function centerOn(pid) {
+  const b = S.layout?.box.get(pid); if (!b) return;
+  const cv = $('#cv').getBoundingClientRect(), k = Math.max(S.view.k, 0.8);
+  S.view = { k, tx: cv.width / 2 - (b.x + b.w / 2) * k, ty: cv.height / 2 - (b.y + b.h / 2) * k };
+  applyView();
+}
+function zoomAt(f, cx, cy) {
+  const cv = $('#cv').getBoundingClientRect();
+  cx ??= cv.width / 2; cy ??= cv.height / 2;
+  const k = Math.min(4, Math.max(0.08, S.view.k * f)), r = k / S.view.k;
+  S.view.tx = cx - (cx - S.view.tx) * r; S.view.ty = cy - (cy - S.view.ty) * r; S.view.k = k;
+  applyView();
+}
+
+function setupPanZoom() {
+  const svg = $('#svg'), pts = new Map();
+  let start = null, moved = false, pinch = null, target = null;
+  svg.addEventListener('pointerdown', e => {
+    svg.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) { start = { x: e.clientX, y: e.clientY, tx: S.view.tx, ty: S.view.ty }; moved = false; target = e.target; }
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: S.view.k }; moved = true;
+    }
+  });
+  svg.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2 && pinch) {
+      const [a, b] = [...pts.values()], r = svg.getBoundingClientRect();
+      const f = (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d) * pinch.k / S.view.k;
+      zoomAt(f, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+    } else if (pts.size === 1 && start) {
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (Math.abs(dx) + Math.abs(dy) > 5) moved = true;
+      if (moved) { S.view.tx = start.tx + dx; S.view.ty = start.ty + dy; applyView(); }
+    }
+  });
+  const end = e => {
+    pts.delete(e.pointerId);
+    if (pts.size < 2) pinch = null;
+    if (pts.size === 1) { const [p] = pts.values(); start = { x: p.x, y: p.y, tx: S.view.tx, ty: S.view.ty }; }
+    if (pts.size === 0 && !moved && target && e.type === 'pointerup') onTreeClick(target);
+    if (pts.size === 0) start = null;
+  };
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  svg.addEventListener('wheel', e => {
+    e.preventDefault(); const r = svg.getBoundingClientRect();
+    zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+}
+
+function onTreeClick(t) {
+  const tg = t.closest?.('[data-tg]');
+  if (tg) {
+    const [which, id] = tg.dataset.tg.split(':'), p = +id;
+    const rel = which === 'up' ? parentsOf(p) : childrenOf(p);
+    const open = rel.every(x => S.layout.vis.has(x));
+    if (which === 'up') open ? collapseUp(p) : S.up.add(p); else open ? collapseDown(p) : S.down.add(p);
+    draw(p); return;
+  }
+  const c = t.closest?.('[data-pid]');
+  if (c) openPerson(+c.dataset.pid);
+}
+
+function setupSearch() {
+  const q = $('#q'), res = $('#qres');
+  const norm = s => s.toLowerCase().replace(/[’'ʼ`]/g, '');
+  q.oninput = () => {
+    const words = norm(q.value).split(/\s+/).filter(Boolean);
+    if (!words.length) { res.hidden = true; return; }
+    const hits = S.persons.filter(p => {
+      const n = norm(`${fullName(p)} ${p.maiden}`); return words.every(w => n.includes(w));
+    }).slice(0, 12);
+    res.innerHTML = hits.map(p => `<div data-id="${p.id}">${esc(fullName(p))} <span class="muted">${esc(years(p))}</span></div>`).join('') || '<div class="muted">Нікого не знайдено</div>';
+    res.hidden = false;
+    $$('[data-id]', res).forEach(el => (el.onclick = () => { res.hidden = true; q.value = ''; goTo(+el.dataset.id); }));
+  };
+  q.onkeydown = e => { if (e.key === 'Enter') $('[data-id]', res)?.click(); if (e.key === 'Escape') { res.hidden = true; q.blur(); } };
+  q.onblur = () => setTimeout(() => (res.hidden = true), 200);
+}
+function goTo(pid) {
+  if (!S.layout?.vis.has(pid)) { S.viewRoot = pid; S.up.add(pid); S.down.add(pid); draw(); }
+  centerOn(pid); openPerson(pid);
+}
+
+// ---------- export ----------
+function exportMenu(btn) {
+  closeMenus();
+  const r = btn.getBoundingClientRect(), m = document.createElement('div');
+  m.className = 'menu'; m.style.top = r.bottom + 4 + 'px'; m.style.right = Math.max(8, innerWidth - r.right) + 'px';
+  m.innerHTML = `<button data-x="png">🖼 Зображення PNG</button><button data-x="pdf">🖨 Друк / PDF…</button>
+    <button data-x="ged">🧬 Файл GEDCOM</button><div class="muted" style="font-size:12px;padding:4px 10px">Експортується видима частина дерева (PNG, PDF) або все дерево (GEDCOM).</div>`;
+  document.body.append(m);
+  m.onclick = e => {
+    const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return; closeMenus();
+    if (x === 'png') guarded(exportPNG);
+    if (x === 'pdf') printDialog();
+    if (x === 'ged') location.href = `/api/trees/${S.tree.id}/gedcom`;
+  };
+  setTimeout(() => document.addEventListener('click', closeMenus, { once: true }), 0);
+}
+function closeMenus() { $$('.menu').forEach(m => m.remove()); }
+
+async function dataUrl(url) {
+  const b = await (await fetch(url, { credentials: 'same-origin' })).blob();
+  return new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); });
+}
+function standaloneSVG(L, imgHref, title) {
+  const bb = bbox(L), top = title ? 46 : 0;
+  const w = Math.ceil(bb.w), h = Math.ceil(bb.h + top);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${bb.x0} ${bb.y0 - top} ${w} ${h}">` +
+    `<style>${SVG_CSS}</style><rect x="${bb.x0}" y="${bb.y0 - top}" width="${w}" height="${h}" fill="#fff"/>` +
+    (title ? `<text class="ttl" x="${bb.x0 + 12}" y="${bb.y0 - 14}">${esc(title)}</text>` : '') +
+    treeSVGInner(L, imgHref).replace(/<g class="tg"[\s\S]*?<\/g>/g, '')
+      .replace(/id="c(\d+)"/g, 'id="xc$1"').replace(/url\(#c/g, 'url(#xc') + '</svg>'; // own clip ids: print copy lives next to the live svg
+  return { svg, w, h };
+}
+async function exportPNG() {
+  toast('Готую зображення…');
+  const L = S.layout, imgs = new Map();
+  for (const pid of L.box.keys()) { const u = photoOf(S.P.get(pid)); if (u) imgs.set(pid, await dataUrl(u)); }
+  const { svg, w, h } = standaloneSVG(L, p => imgs.get(p.id), S.tree.name);
+  const scale = Math.min(2, 16000 / w, 16000 / h, Math.sqrt(120e6 / (w * h)));
+  const img = new Image();
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  await img.decode();
+  const c = document.createElement('canvas'); c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  download(blob, `${S.tree.name}.png`);
+}
+function download(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const PAPER = { A4: [210, 297], A3: [297, 420], A2: [420, 594], A1: [594, 841], A0: [841, 1189] };
+function printDialog() {
+  const bb = bbox(S.layout), land = bb.w >= bb.h;
+  openModal(`<h3>Друк / PDF</h3><p class="muted" style="margin-top:0">Дерево вміститься на один аркуш. У вікні друку оберіть «Зберегти як PDF», щоб отримати файл.</p>
+    <label>Формат аркуша</label><select id="pp">${Object.keys(PAPER).map(k => `<option ${k === 'A3' ? 'selected' : ''}>${k}</option>`).join('')}</select>
+    <label>Орієнтація</label><select id="po"><option value="l" ${land ? 'selected' : ''}>Альбомна</option><option value="p" ${land ? '' : 'selected'}>Книжкова</option></select>
+    <div class="formacts"><button class="primary" id="pgo">Друкувати</button><button id="pcancel">Скасувати</button></div>`);
+  $('#pcancel').onclick = closeModal;
+  $('#pgo').onclick = async () => {
+    let [w, h] = PAPER[$('#pp').value]; if ($('#po').value === 'l') [w, h] = [h, w];
+    closeModal();
+    const m = 8, { svg } = standaloneSVG(S.layout, photoOf, '');
+    $('#pagestyle').textContent = `@page{size:${w}mm ${h}mm;margin:${m}mm}`;
+    $('#print').innerHTML = `<h1>${esc(S.tree.name)}</h1><div class="muted">Станом на ${fmtDate(todayISO())}</div>` +
+      svg.replace(/width="\d+" height="\d+"/, `width="${w - 2 * m}mm" height="${h - 2 * m - 16}mm" preserveAspectRatio="xMidYMid meet"`);
+    await Promise.all($$('#print image').map(im => new Promise(r => { const i = new Image(); i.onload = i.onerror = r; i.src = im.getAttribute('href'); })));
+    print();
+  };
+}
+
+// ---------- modal helpers ----------
+function openModal(html) { modal.hidden = false; $('.modal-box', modal).innerHTML = html; $('input,select,textarea', modal)?.focus(); }
+function closeModal() { modal.hidden = true; $('.modal-box', modal).innerHTML = ''; }
+modal.addEventListener('pointerdown', e => { if (e.target === modal) closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!modal.hidden) closeModal(); else if (!drawer.hidden) closeDrawer(); } });
+
+function askText(title, label, value, onOk) {
+  openModal(`<h3>${esc(title)}</h3><form id="af"><label>${esc(label)}</label><input id="av" value="${esc(value)}" required>
+    <div class="formacts"><button class="primary">Зберегти</button><button type="button" id="ac">Скасувати</button></div></form>`);
+  $('#ac').onclick = closeModal;
+  $('#af').onsubmit = e => { e.preventDefault(); const v = $('#av').value.trim(); if (v) guarded(async () => { await onOk(v); closeModal(); }); };
+}
+
+function dateInput(id, value, q, label) {
+  return `<label for="${id}">${label}</label><input id="${id}" value="${esc(fmtDate(value))}" placeholder="дд.мм.рррр, мм.рррр або рррр" inputmode="numeric">
+    <label class="inline"><input type="checkbox" id="${id}_q" ${q === 'about' ? 'checked' : ''}> приблизно</label>`;
+}
+function readDate(id) {
+  const raw = $('#' + id).value, d = parseDate(raw);
+  if (d === null) throw new Error(`Не розумію дату «${raw}». Приклади: 05.06.1930, 06.1930, 1930`);
+  return [d, $('#' + id + '_q').checked ? 'about' : 'exact'];
+}
+function srcOptions(files, sel) {
+  return `<option value="">— без джерела —</option>` + files.map(f => `<option value="${f.id}" ${+sel === f.id ? 'selected' : ''}>📎 ${esc(trunc(f.caption || f.orig_name || 'файл', 40))}</option>`).join('');
+}
+function factRow(key, fact, files) {
+  return `<div class="factrow"><select id="fc_${key}" aria-label="Достовірність">
+      <option value="">достовірність не вказано</option>${Object.entries(CONF).map(([k, v]) => `<option value="${k}" ${fact?.c === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <select id="fs_${key}" aria-label="Джерело">${srcOptions(files, fact?.src)}</select></div>`;
+}
+function readFact(key) { const c = $('#fc_' + key).value, src = $('#fs_' + key).value; return c || src ? { c, src: src ? +src : null } : null; }
+
+// ---------- person drawer ----------
+function closeDrawer() { drawer.hidden = true; S.openPid = null; }
+function ava(p, cls = '') {
+  const u = photoOf(p);
+  return `<div class="ava ${cls}" style="background:${u ? '#e8e2d6' : sexColor(p)}">${u ? `<img src="${u}" alt="">` : esc(initials(p))}</div>`;
+}
+function relRow(pid, extra = '') {
+  const p = S.P.get(pid);
+  return `<div class="rel">${ava(p, 'mini')}<span class="who" data-go="${pid}">${esc(fullName(p))} <span class="muted">${esc(years(p))}</span></span>${extra}</div>`;
+}
+
+function openPerson(pid) {
+  S.openPid = pid;
+  const p = S.P.get(pid); if (!p) return closeDrawer();
+  const sib = siblings(pid), pfs = S.parentFams.get(pid) || [], sfs = S.spouseFams.get(pid) || [];
+  const parents = pfs.flatMap(x => [x.f.p1, x.f.p2].filter(Boolean).map(par => ({ par, x })));
+  const hasFather = parents.some(r => S.P.get(r.par).sex === 'm'), hasMother = parents.some(r => S.P.get(r.par).sex === 'f');
+  const age = ageText(p), dead = isDead(p);
+  const fact = (k, label, val, fkey) => (val ? `<div class="fact"><span class="k">${label}</span><span>${val}${badge(p.facts?.[fkey])}</span></div>` : '');
+  drawer.hidden = false;
+  drawer.innerHTML = `<div class="dhead"><button class="ghost" data-a="close" aria-label="Закрити">✕</button><h2>${esc(p.given || fullName(p))}</h2><button data-a="edit">Редагувати</button></div>
+  <div class="dbody">
+    <div class="hero">${ava(p)}<div><h3>${esc(fullName(p))}</h3>
+      <div class="sub">${esc(lifeLine(p))}${age ? ' · ' + esc(age) : ''}</div>
+      <div class="sub">${dead ? (p.sex === 'f' ? 'Померла' : p.sex === 'm' ? 'Помер' : 'Помер(ла)') : (p.sex === 'f' ? 'Жива' : p.sex === 'm' ? 'Живий' : 'Живий(а)')}${p.id === S.tree.root_id ? ' · головна людина дерева' : ''}</div></div></div>
+    <div class="addrow">${p.id !== S.viewRoot ? '<button data-a="center">Будувати дерево від цієї людини</button>' : ''}${p.id !== S.tree.root_id ? '<button data-a="root">Зробити головною</button>' : ''}</div>
+    <div class="sec"><h4>Факти</h4>
+      ${fact('', 'Дівоче прізвище', esc(p.maiden), 'maiden')}
+      ${fact('', 'Народження', esc([fmtDate(p.birth_date, p.birth_q), p.birth_place].filter(Boolean).join(', ')), 'birth')}
+      ${dead ? fact('', 'Смерть', esc([fmtDate(p.death_date, p.death_q), p.death_place].filter(Boolean).join(', ')) || 'дата невідома', 'death') : ''}
+      ${fact('', 'Поховання', esc(p.burial_place), 'burial')}
+      ${!p.birth_date && !p.birth_place && !p.maiden && !dead && !p.burial_place ? '<div class="muted">Поки нічого не вказано.</div>' : ''}
+    </div>
+    <div class="sec"><h4>Батьки</h4>
+      ${parents.map(({ par, x }) => relRow(par, `${badge({ c: x.conf, src: x.src })}<button data-link="${x.f.id}" title="Достовірність зв'язку">✎</button><button class="danger" data-unlink="${x.f.id}" title="Прибрати зв'язок">✕</button>`)).join('') || '<div class="muted">Невідомі</div>'}
+      <div class="addrow">${!hasFather && parents.length < 2 ? '<button data-add="father">+ Батько</button>' : ''}${!hasMother && parents.length < 2 ? '<button data-add="mother">+ Мати</button>' : ''}</div>
+    </div>
+    ${sib.full.length ? `<div class="sec"><h4>Брати й сестри</h4>${sib.full.map(x => relRow(x)).join('')}</div>` : ''}
+    ${sib.half.length ? `<div class="sec"><h4>Зведені брати й сестри</h4>${sib.half.map(x => relRow(x)).join('')}</div>` : ''}
+    <div class="sec"><h4>Шлюби й діти</h4>
+      ${sfs.map(f => {
+        const sp = partnerOf(f, pid);
+        const meta = [f.marriage_date || f.marriage_place ? `⚭ ${[fmtDate(f.marriage_date, f.marriage_q), f.marriage_place].filter(Boolean).join(', ')}` : '',
+          f.divorce_date ? `розлучення ${fmtDate(f.divorce_date, f.divorce_q)}` : ''].filter(Boolean).join(' · ');
+        return `<div class="fam">${sp ? relRow(sp, `<button data-fam="${f.id}" title="Дані шлюбу">✎</button><button class="danger" data-unmarry="${f.id}" title="Прибрати шлюб">✕</button>`) : `<div class="muted">Другий з батьків невідомий <button data-addsp="${f.id}">+ Додати</button></div>`}
+          ${meta || f.facts?.marriage ? `<div class="meta">${esc(meta)}${badge(f.facts?.marriage)}</div>` : ''}
+          <div class="kids">${f.children.map(c => relRow(c.person_id, badge({ c: c.conf, src: c.src }))).join('') || '<div class="muted" style="font-size:14px">Дітей не вказано</div>'}
+          <div class="addrow"><button data-addkid="${f.id}">+ Дитина</button></div></div></div>`;
+      }).join('')}
+      <div class="addrow"><button data-add="spouse">+ Чоловік / дружина</button>${sfs.length ? '' : '<button data-add="child">+ Дитина</button>'}</div>
+    </div>
+    <div class="sec"><h4>Події<span class="sp"></span><button data-a="addev">+ Подія</button></h4>
+      ${p.events.map(e => `<div class="ev"><b>${esc(e.type)}</b>${badge({ c: e.conf, src: e.src })} <button class="ghost" data-ev="${e.id}" aria-label="Редагувати">✎</button>
+        <div class="d">${esc([fmtDate(e.date, e.date_q), e.place].filter(Boolean).join(', '))}</div>${e.descr ? `<div class="bio">${esc(e.descr)}</div>` : ''}</div>`).join('') || '<div class="muted">Подій не додано</div>'}
+    </div>
+    ${p.bio ? `<div class="sec"><h4>Біографія й нотатки</h4><div class="bio">${esc(p.bio)}</div></div>` : ''}
+    <div class="sec"><h4>Документи й фото<span class="sp"></span><button data-a="upload">+ Додати</button></h4>
+      <div class="files">${p.files.map(f => `<div class="file">${f.id === p.photo_id ? '<span class="star">★ головне</span>' : ''}
+        <div class="th" data-view="${f.id}">${f.has_thumb ? `<img src="/files/${f.id}?thumb=1" alt="">` : `<span>${(f.mime || '').includes('pdf') ? '📄' : '📎'}</span>`}</div>
+        <div class="cap">${esc(f.caption || f.orig_name)}<div class="muted">${f.kind === 'photo' ? 'фото' : 'документ'}</div></div>
+        <div class="fx"><button data-fedit="${f.id}" title="Підпис">✎</button>${f.has_thumb && f.id !== p.photo_id ? `<button data-fmain="${f.id}" title="Зробити головним фото">★</button>` : ''}<a href="/files/${f.id}?dl=1"><button title="Завантажити">⬇</button></a><button class="danger" data-fdel="${f.id}" title="Видалити">🗑</button></div></div>`).join('')}</div>
+      ${p.files.length ? '' : '<div class="muted">Файлів немає</div>'}
+    </div>
+    <div class="sec"><button class="danger" data-a="delete">Видалити людину</button></div>
+  </div>`;
+  bindPerson(p);
+}
+
+function bindPerson(p) {
+  const pid = p.id, on = (sel, fn) => $$(sel, drawer).forEach(el => (el.onclick = () => guarded(() => fn(el))));
+  on('[data-a="close"]', closeDrawer);
+  on('[data-a="edit"]', () => editPerson(p));
+  on('[data-a="center"]', () => { S.viewRoot = pid; S.up.add(pid); S.down.add(pid); draw(); centerOn(pid); openPerson(pid); });
+  on('[data-a="root"]', async () => { await api('PATCH', `/api/trees/${S.tree.id}`, { root_id: pid }); S.tree.root_id = pid; draw(); openPerson(pid); toast('Тепер це головна людина дерева'); });
+  on('[data-a="delete"]', async () => {
+    if (!confirm(`Видалити ${fullName(p)} з дерева разом з фото й документами?`)) return;
+    await api('DELETE', `/api/persons/${pid}`); closeDrawer(); await reload(); toast('Людину видалено');
+  });
+  on('[data-go]', el => { const id = +el.dataset.go; if (S.layout?.box.has(id)) centerOn(id); openPerson(id); });
+  on('[data-add]', el => addRelative(p, el.dataset.add));
+  on('[data-addkid]', el => addRelative(p, 'child', +el.dataset.addkid));
+  on('[data-addsp]', el => addRelative(p, 'spouse', +el.dataset.addsp));
+  on('[data-unlink]', async el => {
+    if (!confirm('Прибрати зв\'язок з цими батьками? Самі люди залишаться в дереві.')) return;
+    await api('DELETE', `/api/families/${el.dataset.unlink}/children/${pid}`); await reload(pid);
+  });
+  on('[data-link]', el => editChildLink(+el.dataset.link, pid));
+  on('[data-fam]', el => editFamily(S.families.find(f => f.id === +el.dataset.fam)));
+  on('[data-unmarry]', async el => {
+    const f = S.families.find(x => x.id === +el.dataset.unmarry), sp = S.P.get(partnerOf(f, pid));
+    if (!confirm(`Прибрати шлюб з ${fullName(sp)}?${f.children.length ? ' Діти залишаться прив\'язаними до ' + fullName(p) + '.' : ''}`)) return;
+    if (f.children.length) await api('PATCH', `/api/families/${f.id}`, f.p1 === pid ? { p2: null } : { p1: pid, p2: null });
+    else await api('DELETE', `/api/families/${f.id}`);
+    await reload(pid);
+  });
+  on('[data-a="addev"]', () => editEvent(p, null));
+  on('[data-ev]', el => editEvent(p, p.events.find(e => e.id === +el.dataset.ev)));
+  on('[data-a="upload"]', () => uploadModal(p));
+  on('[data-view]', el => window.open(`/files/${el.dataset.view}`, '_blank'));
+  on('[data-fmain]', async el => { await api('PATCH', `/api/persons/${pid}`, { photo_id: +el.dataset.fmain }); await reload(pid); });
+  on('[data-fedit]', el => {
+    const f = p.files.find(x => x.id === +el.dataset.fedit);
+    openModal(`<h3>Файл</h3><label>Підпис</label><input id="fcap" value="${esc(f.caption)}">
+      <label>Тип</label><select id="fkind"><option value="photo" ${f.kind === 'photo' ? 'selected' : ''}>Фото</option><option value="doc" ${f.kind === 'doc' ? 'selected' : ''}>Документ</option></select>
+      <div class="formacts"><button class="primary" id="fok">Зберегти</button><button id="fno">Скасувати</button></div>`);
+    $('#fno').onclick = closeModal;
+    $('#fok').onclick = () => guarded(async () => { await api('PATCH', `/api/files/${f.id}`, { caption: $('#fcap').value, kind: $('#fkind').value }); closeModal(); await reload(pid); });
+  });
+  on('[data-fdel]', async el => {
+    if (!confirm('Видалити файл назавжди?')) return;
+    await api('DELETE', `/api/files/${el.dataset.fdel}`); await reload(pid);
+  });
+}
+
+function editPerson(p) {
+  const f = p.facts || {}, files = p.files;
+  drawer.innerHTML = `<div class="dhead"><button class="ghost" id="ecancel" aria-label="Назад">←</button><h2>Редагування</h2></div>
+  <form class="dbody" id="pf">
+    <div class="grid2"><div><label for="e_surname">Прізвище</label><input id="e_surname" value="${esc(p.surname)}"></div>
+      <div><label for="e_given">Ім'я</label><input id="e_given" value="${esc(p.given)}"></div>
+      <div><label for="e_patronymic">По батькові</label><input id="e_patronymic" value="${esc(p.patronymic)}"></div>
+      <div><label for="e_sex">Стать</label><select id="e_sex"><option value="">невідомо</option><option value="m" ${p.sex === 'm' ? 'selected' : ''}>чоловіча</option><option value="f" ${p.sex === 'f' ? 'selected' : ''}>жіноча</option></select></div></div>
+    <label for="e_maiden">Дівоче прізвище</label><input id="e_maiden" value="${esc(p.maiden)}">${factRow('maiden', f.maiden, files)}
+    <fieldset class="fieldset"><legend>Народження</legend>${dateInput('e_birth', p.birth_date, p.birth_q, 'Дата')}
+      <label for="e_birth_place">Місце</label><input id="e_birth_place" value="${esc(p.birth_place)}">${factRow('birth', f.birth, files)}</fieldset>
+    <fieldset class="fieldset"><legend>Смерть</legend>
+      <label class="inline"><input type="checkbox" id="e_deceased" ${isDead(p) ? 'checked' : ''} ${p.death_date ? 'disabled' : ''}> помер(ла)</label>
+      <div class="muted" style="font-size:12.5px">Позначка ставиться сама, щойно вказано дату смерті.</div>
+      ${dateInput('e_death', p.death_date, p.death_q, 'Дата')}
+      <label for="e_death_place">Місце смерті</label><input id="e_death_place" value="${esc(p.death_place)}">${factRow('death', f.death, files)}
+      <label for="e_burial_place">Місце поховання</label><input id="e_burial_place" value="${esc(p.burial_place)}">${factRow('burial', f.burial, files)}</fieldset>
+    <label for="e_bio">Біографія й нотатки</label><textarea id="e_bio" rows="6">${esc(p.bio)}</textarea>
+    ${files.length ? '' : '<div class="muted" style="font-size:13px;margin-top:8px">Щоб вказати документ-джерело, спершу додайте його в розділі «Документи й фото».</div>'}
+    <div class="formacts"><button class="primary">Зберегти</button><button type="button" id="ecancel2">Скасувати</button></div>
+  </form>`;
+  const back = () => openPerson(p.id);
+  $('#ecancel').onclick = back; $('#ecancel2').onclick = back;
+  $('#e_death').oninput = () => { const has = !!$('#e_death').value.trim(); $('#e_deceased').disabled = has; if (has) $('#e_deceased').checked = true; };
+  $('#pf').onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      const [birth_date, birth_q] = readDate('e_birth'), [death_date, death_q] = readDate('e_death');
+      const facts = { ...f };
+      for (const k of ['maiden', 'birth', 'death', 'burial']) { const v = readFact(k); if (v) facts[k] = v; else delete facts[k]; }
+      const body = { birth_date, birth_q, death_date, death_q, deceased: death_date ? 1 : $('#e_deceased').checked, facts };
+      for (const k of ['surname', 'given', 'patronymic', 'maiden', 'sex', 'birth_place', 'death_place', 'burial_place', 'bio']) body[k] = $('#e_' + k).value.trim();
+      await api('PATCH', `/api/persons/${p.id}`, body);
+      await reload(p.id); openPerson(p.id); toast('Збережено');
+    });
+  };
+}
+
+// --- adding relatives ---
+function newPersonFields(pre) {
+  return `<div class="grid2"><div><label for="n_surname">Прізвище</label><input id="n_surname" value="${esc(pre.surname || '')}"></div>
+    <div><label for="n_given">Ім'я</label><input id="n_given" value="${esc(pre.given || '')}"></div>
+    <div><label for="n_patronymic">По батькові</label><input id="n_patronymic" value="${esc(pre.patronymic || '')}"></div>
+    <div><label for="n_sex">Стать</label><select id="n_sex"><option value="">невідомо</option><option value="m" ${pre.sex === 'm' ? 'selected' : ''}>чоловіча</option><option value="f" ${pre.sex === 'f' ? 'selected' : ''}>жіноча</option></select></div></div>
+    ${dateInput('n_birth', '', '', 'Дата народження')}
+    <label for="n_place">Місце народження</label><input id="n_place">
+    <label for="n_death">Дата смерті (якщо помер)</label><input id="n_death" placeholder="дд.мм.рррр, мм.рррр або рррр"><input type="checkbox" id="n_death_q" hidden>`;
+}
+async function createFromFields() {
+  const [birth_date, birth_q] = readDate('n_birth'), [death_date] = readDate('n_death');
+  const body = { birth_date, birth_q, death_date, birth_place: $('#n_place').value.trim() };
+  for (const k of ['surname', 'given', 'patronymic', 'sex']) body[k] = $('#n_' + k).value.trim();
+  if (!body.surname && !body.given) throw new Error('Вкажіть хоча б прізвище або ім\'я');
+  return (await api('POST', `/api/trees/${S.tree.id}/persons`, body)).id;
+}
+function newPersonModal(title, pre, onDone) {
+  openModal(`<h3>${esc(title)}</h3><form id="npf">${newPersonFields(pre)}
+    <div class="formacts"><button class="primary">Додати</button><button type="button" id="npc">Скасувати</button></div></form>`);
+  $('#npc').onclick = closeModal;
+  $('#npf').onsubmit = e => { e.preventDefault(); guarded(async () => { const id = await createFromFields(); closeModal(); await onDone(id); }); };
+}
+
+const familyLabel = (f, p) => { const sp = partnerOf(f, p); return sp ? `з ${fullName(S.P.get(sp))}` : 'другий з батьків невідомий'; };
+
+function addRelative(p, kind, famId) {
+  const titles = { father: 'Додати батька', mother: 'Додати матір', spouse: 'Додати чоловіка / дружину', child: 'Додати дитину' };
+  const sfs = S.spouseFams.get(p.id) || [];
+  const fatherOfChild = kind === 'child' && famId ? [p.id, partnerOf(sfs.find(f => f.id === famId), p.id)].map(x => S.P.get(x)).find(x => x?.sex === 'm') : (p.sex === 'm' ? p : null);
+  const pre = {
+    father: { sex: 'm', surname: p.sex === 'f' && p.maiden ? p.maiden : p.surname },
+    mother: { sex: 'f' },
+    spouse: { sex: p.sex === 'm' ? 'f' : p.sex === 'f' ? 'm' : '', surname: p.sex === 'm' ? p.surname : '' },
+    child: { surname: fatherOfChild?.surname || '' },
+  }[kind];
+  const famSel = kind === 'child' && sfs.length && !famId
+    ? `<label for="kfam">Другий з батьків</label><select id="kfam">${sfs.map(f => `<option value="${f.id}">${esc(familyLabel(f, p.id))}</option>`).join('')}<option value="">невідомий / інший</option></select>` : '';
+  const others = S.persons.filter(x => x.id !== p.id).sort((a, b) => fullName(a).localeCompare(fullName(b), 'uk'));
+  openModal(`<h3>${titles[kind]}</h3><div class="muted">для ${esc(fullName(p))}</div>${famSel}
+    <div class="tabs"><button type="button" class="on" data-tab="new">Нова людина</button><button type="button" data-tab="old">Вибрати з дерева</button></div>
+    <form id="arf"><div id="t_new">${newPersonFields(pre)}</div>
+      <div id="t_old" hidden><label for="oldq">Пошук</label><input id="oldq" placeholder="Почніть вводити ім'я">
+        <select id="oldp" size="8" style="margin-top:6px">${others.map(x => `<option value="${x.id}">${esc(fullName(x))} ${esc(years(x))}</option>`).join('')}</select></div>
+      <div class="formacts"><button class="primary">Додати</button><button type="button" id="arc">Скасувати</button></div></form>`);
+  let tab = 'new';
+  $$('[data-tab]', modal).forEach(b => (b.onclick = () => {
+    tab = b.dataset.tab; $$('[data-tab]', modal).forEach(x => x.classList.toggle('on', x === b));
+    $('#t_new').hidden = tab !== 'new'; $('#t_old').hidden = tab !== 'old';
+  }));
+  $('#oldq').oninput = () => { const w = $('#oldq').value.toLowerCase(); $$('#oldp option').forEach(o => (o.hidden = !o.textContent.toLowerCase().includes(w))); };
+  $('#arc').onclick = closeModal;
+  $('#arf').onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      let other;
+      if (tab === 'old') { other = +$('#oldp').value; if (!other) throw new Error('Оберіть людину зі списку'); }
+      const targetFam = famId ?? ($('#kfam') ? ($('#kfam').value ? +$('#kfam').value : 0) : undefined);
+      if (tab === 'new') other = await createFromFields();
+      if (kind === 'father' || kind === 'mother') await linkParent(p.id, other);
+      if (kind === 'spouse') await linkSpouse(p.id, other, famId);
+      if (kind === 'child') await linkChild(p.id, other, targetFam);
+      closeModal(); S.up.add(p.id); S.down.add(p.id); S.up.add(other); await reload(p.id);
+    });
+  };
+}
+
+async function linkParent(child, parent) {
+  const pfs = S.parentFams.get(child) || [];
+  if (pfs.some(x => x.f.p1 === parent || x.f.p2 === parent)) throw new Error('Цей зв\'язок уже є');
+  const open = pfs.find(x => !x.f.p1 || !x.f.p2);
+  if (!open) {
+    if (pfs.length) throw new Error('У цієї людини вже вказано двоє батьків');
+    return api('POST', `/api/trees/${S.tree.id}/families`, { p1: parent, children: [child] });
+  }
+  const known = open.f.p1 || open.f.p2;
+  const existing = (S.spouseFams.get(known) || []).find(f => partnerOf(f, known) === parent);
+  if (existing) { // the two parents are already a couple: move the child into their family
+    await api('PUT', `/api/families/${existing.id}/children/${child}`, { conf: open.conf, src: open.src });
+    return api('DELETE', `/api/families/${open.f.id}/children/${child}`);
+  }
+  return api('PATCH', `/api/families/${open.f.id}`, open.f.p1 ? { p2: parent } : { p1: parent });
+}
+async function linkSpouse(p, s, famId) {
+  if (spousesOf(p).includes(s)) throw new Error('Цей шлюб уже є');
+  const single = famId ? S.families.find(f => f.id === famId) : (S.spouseFams.get(p) || []).find(f => !partnerOf(f, p) && f.children.length);
+  if (single) return api('PATCH', `/api/families/${single.id}`, single.p1 === p ? { p2: s } : { p1: p, p2: s });
+  return api('POST', `/api/trees/${S.tree.id}/families`, { p1: p, p2: s });
+}
+async function linkChild(p, c, famId) {
+  if (childrenOf(p).includes(c)) throw new Error('Ця дитина вже додана');
+  if ((S.parentFams.get(c) || []).length && famId !== undefined) {
+    const pf = S.parentFams.get(c)[0].f;
+    if (pf.p1 && pf.p2) throw new Error('У дитини вже вказано двоє батьків');
+    return linkParent(c, p);
+  }
+  if (famId) return api('PUT', `/api/families/${famId}/children/${c}`, {});
+  const sfs = S.spouseFams.get(p) || [];
+  if (famId === undefined && sfs.length === 1) return api('PUT', `/api/families/${sfs[0].id}/children/${c}`, {});
+  const single = sfs.find(f => !partnerOf(f, p));
+  if (single) return api('PUT', `/api/families/${single.id}/children/${c}`, {});
+  return api('POST', `/api/trees/${S.tree.id}/families`, { p1: p, children: [c] });
+}
+
+function editChildLink(famId, pid) {
+  const f = S.families.find(x => x.id === famId), link = f.children.find(c => c.person_id === pid);
+  const files = [pid, f.p1, f.p2].filter(Boolean).flatMap(x => S.P.get(x).files);
+  openModal(`<h3>Зв'язок «дитина — батьки»</h3><div class="muted">${esc(fullName(S.P.get(pid)))} — ${esc([f.p1, f.p2].filter(Boolean).map(x => fullName(S.P.get(x))).join(' і '))}</div>
+    ${factRow('link', { c: link.conf, src: link.src }, files)}
+    <div class="formacts"><button class="primary" id="lok">Зберегти</button><button id="lno">Скасувати</button></div>`);
+  $('#lno').onclick = closeModal;
+  $('#lok').onclick = () => guarded(async () => {
+    const v = readFact('link') || { c: '', src: null };
+    await api('PUT', `/api/families/${famId}/children/${pid}`, { conf: v.c, src: v.src }); closeModal(); await reload(pid);
+  });
+}
+
+function editFamily(f) {
+  const files = [f.p1, f.p2].filter(Boolean).flatMap(x => S.P.get(x).files);
+  openModal(`<h3>Шлюб</h3><div class="muted">${esc([f.p1, f.p2].filter(Boolean).map(x => fullName(S.P.get(x))).join(' і '))}</div><form id="ff">
+    ${dateInput('m_date', f.marriage_date, f.marriage_q, 'Дата шлюбу')}
+    <label for="m_place">Місце шлюбу</label><input id="m_place" value="${esc(f.marriage_place)}">
+    ${factRow('marriage', f.facts?.marriage, files)}
+    ${dateInput('m_div', f.divorce_date, f.divorce_q, 'Дата розлучення (якщо було)')}
+    <div class="formacts"><button class="primary">Зберегти</button><button type="button" id="fno">Скасувати</button></div></form>`);
+  $('#fno').onclick = closeModal;
+  $('#ff').onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      const [marriage_date, marriage_q] = readDate('m_date'), [divorce_date, divorce_q] = readDate('m_div');
+      const facts = { ...f.facts }, v = readFact('marriage'); if (v) facts.marriage = v; else delete facts.marriage;
+      await api('PATCH', `/api/families/${f.id}`, { marriage_date, marriage_q, divorce_date, divorce_q, marriage_place: $('#m_place').value.trim(), facts });
+      closeModal(); await reload(S.openPid);
+    });
+  };
+}
+
+const EVENT_TYPES = ['Хрещення', 'Шлюб', 'Військова служба', 'Нагорода', 'Поранення', 'Переселення', 'Проживання', 'Навчання', 'Робота', 'Евакуація', 'Репресія', 'Реабілітація', 'Перепис'];
+function editEvent(p, ev) {
+  const e0 = ev || { type: '', date: '', date_q: 'exact', place: '', descr: '', conf: '', src: null };
+  openModal(`<h3>${ev ? 'Подія' : 'Нова подія'}</h3><form id="evf">
+    <label for="ev_type">Що сталося</label><input id="ev_type" list="evtypes" value="${esc(e0.type)}" required>
+    <datalist id="evtypes">${EVENT_TYPES.map(t => `<option value="${t}">`).join('')}</datalist>
+    ${dateInput('ev_date', e0.date, e0.date_q, 'Дата')}
+    <label for="ev_place">Місце</label><input id="ev_place" value="${esc(e0.place)}">
+    <label for="ev_descr">Опис</label><textarea id="ev_descr" rows="3">${esc(e0.descr)}</textarea>
+    ${factRow('ev', { c: e0.conf, src: e0.src }, p.files)}
+    <div class="formacts"><button class="primary">Зберегти</button>${ev ? '<button type="button" class="danger" id="evdel">Видалити</button>' : ''}<button type="button" id="evno">Скасувати</button></div></form>`);
+  $('#evno').onclick = closeModal;
+  if (ev) $('#evdel').onclick = () => guarded(async () => { if (!confirm('Видалити подію?')) return; await api('DELETE', `/api/events/${ev.id}`); closeModal(); await reload(p.id); });
+  $('#evf').onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      const [date, date_q] = readDate('ev_date'), v = readFact('ev') || { c: '', src: null };
+      const body = { type: $('#ev_type').value.trim(), date, date_q, place: $('#ev_place').value.trim(), descr: $('#ev_descr').value.trim(), conf: v.c, src: v.src };
+      if (ev) await api('PATCH', `/api/events/${ev.id}`, body); else await api('POST', `/api/persons/${p.id}/events`, body);
+      closeModal(); await reload(p.id);
+    });
+  };
+}
+
+function uploadModal(p) {
+  openModal(`<h3>Додати документи й фото</h3><form id="uf">
+    <label for="uff">Файли (можна кілька)</label><input id="uff" type="file" multiple accept="image/*,application/pdf,.doc,.docx,.txt" required>
+    <label>Тип</label><label class="inline"><input type="radio" name="uk" value="photo" checked> фото людини</label><label class="inline"><input type="radio" name="uk" value="doc"> документ</label>
+    <label for="ucap">Підпис</label><input id="ucap" placeholder="Напр.: Метрична книга, 1909, запис №12">
+    <label class="inline"><input type="checkbox" id="umain" ${p.photo_id ? '' : 'checked'}> зробити головним фото (перше зображення)</label>
+    <div class="err" id="uerr"></div>
+    <div class="formacts"><button class="primary" id="ugo">Завантажити</button><button type="button" id="uno">Скасувати</button></div></form>`);
+  $('#uno').onclick = closeModal;
+  $('#uf').onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      const files = [...$('#uff').files], kind = $('input[name=uk]:checked', modal).value;
+      let main = $('#umain').checked;
+      $('#ugo').disabled = true;
+      for (const [i, f] of files.entries()) {
+        $('#uerr').textContent = `Завантажую ${i + 1} з ${files.length}…`;
+        const fd = new FormData(); fd.append('file', f); fd.append('caption', $('#ucap').value); fd.append('kind', kind);
+        const isImg = f.type.startsWith('image/');
+        if (main && isImg) { fd.append('main', '1'); main = false; }
+        await api('POST', `/api/persons/${p.id}/files`, fd, true);
+      }
+      closeModal(); await reload(p.id); toast('Файли додано');
+    }).finally(() => { if ($('#ugo')) $('#ugo').disabled = false; });
+  };
+}
+
+// ---------- router ----------
+async function route() {
+  closeMenus(); closeModal();
+  const me = await fetch('/api/me', { credentials: 'same-origin' }).then(r => r.json()).catch(() => ({ ok: false }));
+  if (!me.ok) return showLogin();
+  const m = location.hash.match(/^#\/t\/(\d+)/);
+  await guarded(() => (m ? showTree(+m[1]) : showTrees()));
+}
+addEventListener('hashchange', route);
+addEventListener('resize', () => { if (S.layout && $('#cv')) applyView(); });
+route();

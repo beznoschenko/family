@@ -1,0 +1,6 @@
+[Unit]
+Description=Rodovid daily backup
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/rodovid/deploy/rodovid-backup.sh

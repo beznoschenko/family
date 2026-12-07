@@ -1,0 +1,22 @@
+[Unit]
+Description=Rodovid - family trees
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=rodovid
+Group=rodovid
+WorkingDirectory=/opt/rodovid
+Environment=RODOVID_DATA=/var/lib/rodovid
+Environment=PORT=8810
+ExecStart=/opt/rodovid/.venv/bin/python app.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/rodovid
+
+[Install]
+WantedBy=multi-user.target
