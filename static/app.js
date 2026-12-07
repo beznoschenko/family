@@ -177,7 +177,7 @@ function loadViewState() {
 }
 
 // ---------- layout ----------
-const DIM = { h: { W: 236, H: 62, gapIn: 6, gapU: 22, LG: 90 }, v: { W: 150, H: 206, gapIn: 12, gapU: 40, LG: 84 } };
+const DIM = { h: { W: 236, H: 62, gapIn: 6, gapU: 22, LG: 90 }, v: { W: 150, H: 206, gapIn: 12, gapU: 40, LG: 84 }, c: { W: 74, H: 96, gapIn: 8, gapU: 22, LG: 54 } };
 
 function arrangeUnit(comp) {
   if (comp.length === 1) return comp;
@@ -269,7 +269,10 @@ const SVG_CSS = `
 .q{font:700 12px system-ui,sans-serif;fill:#b8860b}
 .tg{cursor:pointer}.tg circle{fill:#fff;stroke:#556b2f;stroke-width:1.3}.tg:hover circle{fill:#eef2e6}.tg path{stroke:#556b2f;stroke-width:1.8;fill:none}
 .ln{fill:none;stroke:#9b937f;stroke-width:1.6}.ln.p{stroke-dasharray:2 4}.ln.u{stroke-dasharray:6 4;stroke:#c2a0a0}.ln.div{stroke-dasharray:4 4}
-.ttl{font:650 22px system-ui,sans-serif;fill:#2b2a27}`;
+.ttl{font:650 22px system-ui,sans-serif;fill:#2b2a27}
+.card.cat .bg,.card.cat:hover .bg,.card.cat.dead .bg,.card.cat.root .bg{fill:transparent;stroke:none}.cat:hover .head{stroke:#6f8a3c;stroke-width:2}.cat.root .head{stroke:#556b2f;stroke-width:3}
+.cat.dead .head,.cat.dead image{opacity:.7}.cn{font:650 10px system-ui,sans-serif;fill:#2b2a27}.cs{font:9px system-ui,sans-serif;fill:#7a756c}
+.mdot{fill:#d9534f}`;
 
 const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 const pt = (g, s) => (S.mode === 'h' ? `${g},${s}` : `${s},${g}`);
@@ -300,6 +303,7 @@ function edgesSVG(L) {
     const sc = gs.map(g => g.s0 + g.sS / 2);
     gs.forEach((g, i) => (out += `<path class="${cls}" d="M${pt(g.g1, sc[i])}L${pt(bg, sc[i])}"/>`));
     if (partners.length === 2) out += `<path class="${cls}" d="M${pt(bg, sc[0])}L${pt(bg, sc[1])}"/>`;
+    if (partners.length === 2 && S.mode === 'c') { const [x, y] = pt(bg, (sc[0] + sc[1]) / 2).split(','); out += `<circle class="mdot" cx="${x}" cy="${y}" r="3"/>`; }
     if (!kids.length) continue;
     const a = sc.reduce((x, y) => x + y, 0) / sc.length;
     const kg = kids.map(c => ({ c, g: geo(L.box.get(c.person_id)) }));
@@ -321,8 +325,9 @@ function toggleSVG(p, b, L, which) {
   const g = geo(b), gg = which === 'up' ? g.g0 : g.g1, ss = g.s0 + g.sS * 0.82;
   const [cx, cy] = pt(gg, ss).split(',').map(Number);
   const title = which === 'up' ? (open ? 'Сховати предків' : 'Показати батьків') : (open ? 'Сховати нащадків' : 'Показати дітей');
-  const icon = open ? `M${cx - 4},${cy}h8` : `M${cx - 4},${cy}h8M${cx},${cy - 4}v8`;
-  return `<g class="tg" data-tg="${which}:${p.id}"><title>${title}</title><circle cx="${cx}" cy="${cy}" r="9"/><path d="${icon}"/></g>`;
+  const r = S.mode === 'c' ? 7 : 9, k = S.mode === 'c' ? 3 : 4;
+  const ic = open ? `M${cx - k},${cy}h${2 * k}` : `M${cx - k},${cy}h${2 * k}M${cx},${cy - k}v${2 * k}`;
+  return `<g class="tg" data-tg="${which}:${p.id}"><title>${title}</title><circle cx="${cx}" cy="${cy}" r="${r}"/><path d="${ic}"/></g>`;
 }
 
 function photoSVG(p, cx, cy, r, href, big) {
@@ -333,7 +338,37 @@ function photoSVG(p, cx, cy, r, href, big) {
     `<text class="ini${big ? ' big' : ''}" x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central">${esc(initials(p))}</text>`;
 }
 
+// Coat for a person's cat: picked from the id, so it never changes between visits
+const COATS = [['#e07b39', '#f6c89a'], ['#2e2a28', '#f2efe9'], ['#8c8c8c', '#e6e6e6'], ['#f1e3c6', '#ffffff'],
+  ['#7a4a2a', '#e8cfae'], ['#f4f1ea', '#d98e4a'], ['#b5651d', '#2e2a28'], ['#5d6770', '#f2efe9'], ['#c9a36a', '#ffffff']];
+function catSVG(p, b, L, imgHref) {
+  const dead = isDead(p), root = p.id === S.tree.root_id, h = (p.id * 2654435761) >>> 0;
+  const [base, spot] = COATS[h % COATS.length], pat = (h >>> 8) % 4;
+  const x = b.x + (b.w - 50) / 2, y = b.y + 2;
+  const head = `M${x + 5},${y + 20}L${x + 7},${y + 1}L${x + 19},${y + 12}H${x + 31}L${x + 43},${y + 1}L${x + 45},${y + 20}Q${x + 48},${y + 47} ${x + 25},${y + 48}Q${x + 2},${y + 47} ${x + 5},${y + 20}Z`;
+  const href = imgHref(p), id = `c${p.id}`;
+  let s = `<g class="card cat${dead ? ' dead' : ''}${root ? ' root' : ''}" data-pid="${p.id}">` +
+    `<title>${esc(fullName(p))}${p.birth_place ? '\n' + esc(p.birth_place) : ''}</title>` +
+    `<rect class="bg" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}"/>`;
+  if (href) {
+    s += `<clipPath id="${id}"><path d="${head}"/></clipPath><image href="${esc(href)}" x="${x}" y="${y}" width="50" height="49" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/>` +
+      `<path class="head" d="${head}" fill="none" stroke="#ddd6c9"/>`;
+  } else {
+    s += `<clipPath id="${id}"><path d="${head}"/></clipPath><path class="head" d="${head}" fill="${base}" stroke="#00000022"/><g clip-path="url(#${id})">` +
+      [``, `<ellipse cx="${x + 25}" cy="${y + 44}" rx="13" ry="10" fill="${spot}"/>`,
+        `<path d="M${x + 25},${y}V${y + 50}H${x + 50}V${y}Z" fill="${spot}"/>`,
+        `<path d="M${x + 14},${y + 12}l4,9M${x + 25},${y + 11}v9M${x + 36},${y + 12}l-4,9" stroke="${spot}" stroke-width="3" stroke-linecap="round"/>`][pat] +
+      `</g><path d="M${x + 9},${y + 7}l1,8l6,-3z M${x + 41},${y + 7}l-1,8l-6,-3z" fill="#f2a7b5" opacity=".8"/>`;
+  }
+  s += `<rect x="${x + 13}" y="${y + 48}" width="24" height="4" rx="2" fill="${sexColor(p)}"/>`; // collar = sex
+  const cx = b.x + b.w / 2, line = (cls, yy, t, n) => (t ? `<text class="${cls}" x="${cx}" y="${b.y + yy}" text-anchor="middle">${esc(trunc(t, n))}</text>` : '');
+  s += line('cn', 66, p.given || p.surname || '?', 13) + line('cs', 77, p.surname, 14) + line('cs', 88, years(p).replace('нар. ', ''), 15);
+  if (['birth', 'death'].some(k => ['p', 'u'].includes(p.facts?.[k]?.c))) s += `<text class="q" x="${b.x + 4}" y="${b.y + 12}">?</text>`;
+  return s + toggleSVG(p, b, L, 'up') + toggleSVG(p, b, L, 'down') + '</g>';
+}
+
 function cardSVG(p, b, L, imgHref) {
+  if (S.mode === 'c') return catSVG(p, b, L, imgHref);
   const dead = isDead(p), root = p.id === S.tree.root_id;
   const unsure = ['birth', 'death'].some(k => ['p', 'u'].includes(p.facts?.[k]?.c));
   const age = ageText(p), yrs = years(p);
@@ -451,7 +486,7 @@ async function showTree(tid) {
     <div class="toolbar">
       <button class="ghost" id="back" title="До списку дерев">←</button>
       <div class="title">${esc(S.tree.name)}</div>
-      <div class="seg"><button data-mode="h">Горизонтально</button><button data-mode="v">Картки</button></div>
+      <div class="seg"><button data-mode="h">Горизонтально</button><button data-mode="v">Картки</button><button data-mode="c">Котики</button></div>
       <button id="colAll" title="Залишити тільки центральну людину">Згорнути все</button>
       <button id="expAll">Розгорнути все</button>
       <div class="search"><input id="q" placeholder="Пошук людини…" autocomplete="off"><div class="res" id="qres" hidden></div></div>
