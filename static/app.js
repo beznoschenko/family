@@ -183,6 +183,8 @@ function loadViewState() {
 // ---------- layout ----------
 const DIM = { h: { W: 236, H: 62, gapIn: 6, gapU: 22, LG: 90 }, v: { W: 150, H: 206, gapIn: 12, gapU: 40, LG: 84 }, c: { W: 74, H: 96, gapIn: 8, gapU: 22, LG: 54 }, l: { W: 74, H: 96, gapIn: 8, gapU: 22, LG: 54 } };
 
+// when a marriage has no date, its first child's birth tells which marriage came first
+const famDate = f => f.marriage_date || f.children.map(c => S.P.get(c.person_id)?.birth_date).filter(d => d && !d.startsWith('--')).sort()[0] || '9999';
 function arrangeUnit(comp) {
   if (comp.length === 1) return comp;
   const sexRank = x => ({ m: 0, '': 1, f: 2 }[S.P.get(x).sex] ?? 1);
@@ -191,7 +193,7 @@ function arrangeUnit(comp) {
   const deg = x => spousesOf(x).filter(s => inComp.has(s)).length;
   const center = comp.reduce((a, b) => (deg(b) > deg(a) ? b : a));
   const fams = (S.spouseFams.get(center) || []).filter(f => inComp.has(partnerOf(f, center)))
-    .sort((a, b) => (a.marriage_date || '9999').localeCompare(b.marriage_date || '9999'));
+    .sort((a, b) => famDate(a).localeCompare(famDate(b)));
   const sp = fams.map(f => partnerOf(f, center));
   const rest = comp.filter(x => x !== center && !sp.includes(x));
   return [sp[0], center, ...sp.slice(1), ...rest];
@@ -238,12 +240,37 @@ function layout(vis) {
     return n ? sum / n : null;
   };
   const sweeps = fn => { for (let it = 0; it < 5; it++) { gs.slice(1).forEach(g => fn(g, -1)); gs.slice(0, -1).reverse().forEach(g => fn(g, 1)); } };
-  // 1) order units in each layer by barycenter of their relatives
-  sweeps((g, dir) => {
-    const us = layers.get(g);
-    us.forEach(u => { const v = desire(u, dir); u.key = v == null ? u.x : v; });
-    us.sort((a, b) => a.key - b.key); placeLayer(g);
-  });
+  // 1) order units by barycenter of their relatives; keep the ordering with the fewest crossing lines
+  const crossings = () => {
+    let n = 0;
+    for (const g of gs) {
+      if (!layers.has(g + 1)) continue;
+      const ix = g2 => { const m = new Map(); let i = 0; layers.get(g2).forEach(u => u.members.forEach(p => m.set(p, i++))); return m; };
+      const top = ix(g), bot = ix(g + 1), E = [];
+      bot.forEach((ci, c) => parentsOf(c).forEach(p => top.has(p) && E.push([top.get(p), ci])));
+      for (let a = 0; a < E.length; a++) for (let b = a + 1; b < E.length; b++) if ((E[a][0] - E[b][0]) * (E[a][1] - E[b][1]) < 0) n++;
+    }
+    return n;
+  };
+  const snap = () => new Map(gs.map(g => [g, layers.get(g).map(u => ({ u, m: [...u.members] }))]));
+  let best = snap(), bestN = crossings();
+  for (let it = 0; it < 10 && bestN > 0; it++) {
+    for (const [dir, seq] of [[-1, gs.slice(1)], [1, gs.slice(0, -1).reverse()]]) for (const g of seq) {
+      const us = layers.get(g);
+      if (dir < 0) us.forEach(u => { // a couple: the partner whose parents stand further left goes left
+        if (u.members.length !== 2) return;
+        const pc = m => { const ns = nb(m, -1); return ns.length ? ns.reduce((a, x) => a + center(x), 0) / ns.length : null; };
+        const [a, b] = u.members.map(pc);
+        if (a != null && b != null && a > b) u.members.reverse();
+      });
+      // no relatives on this side (e.g. a couple whose own parents aren't in the tree): follow the other side
+      us.forEach(u => { const v = desire(u, dir) ?? desire(u, -dir); u.key = v == null ? u.x : v; });
+      us.sort((a, b) => a.key - b.key); placeLayer(g);
+    }
+    const n = crossings();
+    if (n < bestN) { bestN = n; best = snap(); }
+  }
+  best.forEach((arr, g) => { layers.set(g, arr.map(x => { x.u.members = x.m; return x.u; })); placeLayer(g); });
   // 2) pull units toward relatives while keeping order and spacing
   sweeps((g, dir) => {
     const us = layers.get(g), n = us.length;
@@ -287,8 +314,9 @@ const geo = b => (S.mode === 'h'
   ? { g0: b.x, g1: b.x + b.w, s0: b.y, sS: b.h }
   : { g0: b.y, g1: b.y + b.h, s0: b.x, sS: b.w });
 
+const FAM_COLORS = ['#8a7f6a', '#3e7cb1', '#c0702a', '#5f8f3a', '#9b5fa8', '#c0504d', '#2a9d8f', '#a8892a'];
 function edgesSVG(L) {
-  let out = '';
+  let out = '', fi = 0;
   // families whose child lines share a gap get their own lane, so lines from different marriages don't merge
   const lanes = new Map(), laneOf = new Map();
   for (const f of S.families) {
@@ -313,13 +341,14 @@ function edgesSVG(L) {
     if (partners.length === 2 && 'cl'.includes(S.mode)) { const [x, y] = pt(bg, (sc[0] + sc[1]) / 2).split(','); out += `<circle class="mdot" cx="${x}" cy="${y}" r="3"/>`; }
     if (!kids.length) continue;
     const a = sc.reduce((x, y) => x + y, 0) / sc.length;
+    const col = `style="stroke:${FAM_COLORS[fi++ % FAM_COLORS.length]}"`; // each family's lines to its children get their own colour
     const kg = kids.map(c => ({ c, g: geo(L.box.get(c.person_id)) }));
     const cg = Math.min(...kg.map(k => k.g.g0));
     const [li, ln] = laneOf.get(f.id) || [0, 1];
     const mid = cg > bg ? bg + (cg - bg) * (li + 1) / (ln + 1) : bg;
     const ks = kg.map(k => k.g.s0 + k.g.sS / 2);
-    out += `<path class="ln" d="M${pt(bg, a)}L${pt(mid, a)}M${pt(mid, Math.min(a, ...ks))}L${pt(mid, Math.max(a, ...ks))}"/>`;
-    kg.forEach((k, i) => (out += `<path class="ln ${k.c.conf === 'u' || k.c.conf === 'p' ? k.c.conf : ''}" d="M${pt(mid, ks[i])}L${pt(k.g.g0, ks[i])}"/>`));
+    out += `<path class="ln" ${col} d="M${pt(bg, a)}L${pt(mid, a)}M${pt(mid, Math.min(a, ...ks))}L${pt(mid, Math.max(a, ...ks))}"/>`;
+    kg.forEach((k, i) => (out += `<path class="ln ${k.c.conf === 'u' || k.c.conf === 'p' ? k.c.conf : ''}" ${col} d="M${pt(mid, ks[i])}L${pt(k.g.g0, ks[i])}"/>`));
   }
   return out;
 }
