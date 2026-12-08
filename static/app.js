@@ -241,17 +241,20 @@ function layout(vis) {
   };
   const sweeps = fn => { for (let it = 0; it < 5; it++) { gs.slice(1).forEach(g => fn(g, -1)); gs.slice(0, -1).reverse().forEach(g => fn(g, 1)); } };
   // 1) order units by barycenter of their relatives; keep the ordering with the fewest crossing lines
-  const crossings = () => {
+  // crossings between layer g and g+1; a child's line starts at the middle of its parents' couple
+  const crossPair = g => {
+    if (!layers.has(g) || !layers.has(g + 1)) return 0;
+    const ix = g2 => { const m = new Map(); let i = 0; layers.get(g2).forEach(u => u.members.forEach(p => m.set(p, i++))); return m; };
+    const top = ix(g), bot = ix(g + 1), E = [];
+    bot.forEach((ci, c) => (S.parentFams.get(c) || []).forEach(({ f }) => {
+      const ps = [f.p1, f.p2].filter(p => top.has(p));
+      if (ps.length) E.push([ps.reduce((a, p) => a + top.get(p), 0) / ps.length, ci]);
+    }));
     let n = 0;
-    for (const g of gs) {
-      if (!layers.has(g + 1)) continue;
-      const ix = g2 => { const m = new Map(); let i = 0; layers.get(g2).forEach(u => u.members.forEach(p => m.set(p, i++))); return m; };
-      const top = ix(g), bot = ix(g + 1), E = [];
-      bot.forEach((ci, c) => parentsOf(c).forEach(p => top.has(p) && E.push([top.get(p), ci])));
-      for (let a = 0; a < E.length; a++) for (let b = a + 1; b < E.length; b++) if ((E[a][0] - E[b][0]) * (E[a][1] - E[b][1]) < 0) n++;
-    }
+    for (let a = 0; a < E.length; a++) for (let b = a + 1; b < E.length; b++) if ((E[a][0] - E[b][0]) * (E[a][1] - E[b][1]) < 0) n++;
     return n;
   };
+  const crossings = () => gs.reduce((n, g) => n + crossPair(g), 0);
   const snap = () => new Map(gs.map(g => [g, layers.get(g).map(u => ({ u, m: [...u.members] }))]));
   let best = snap(), bestN = crossings();
   for (let it = 0; it < 10 && bestN > 0; it++) {
@@ -271,6 +274,38 @@ function layout(vis) {
     if (n < bestN) { bestN = n; best = snap(); }
   }
   best.forEach((arr, g) => { layers.set(g, arr.map(x => { x.u.members = x.m; return x.u; })); placeLayer(g); });
+  // polish: swap neighbouring units / flip couples while that removes crossings
+  const local = g => crossPair(g - 1) + crossPair(g);
+  for (let pass = 0, better = true; better && pass < 30; pass++) {
+    better = false;
+    for (const g of gs) {
+      const us = layers.get(g);
+      const sw = (arr, i) => { [arr[i], arr[i + 1]] = [arr[i + 1], arr[i]]; };
+      for (let i = 0; i + 1 < us.length; i++) {
+        const before = local(g);
+        sw(us, i);
+        const after = local(g);
+        if (after < before) { better = true; continue; }
+        // a tie can still be the first half of a fix: pair it with one swap in a neighbouring layer
+        let fixed = false;
+        if (after === before) {
+          const total = crossings() ;
+          for (const g2 of [g - 1, g + 1]) {
+            const vs = layers.get(g2); if (!vs) continue;
+            for (let j = 0; j + 1 < vs.length && !fixed; j++) { sw(vs, j); if (crossings() < total) fixed = true; else sw(vs, j); }
+            if (fixed) break;
+          }
+        }
+        if (fixed) better = true; else sw(us, i);
+      }
+      for (const u of us) {
+        if (u.members.length !== 2) continue;
+        const before = local(g); u.members.reverse();
+        if (local(g) < before) better = true; else u.members.reverse();
+      }
+    }
+  }
+  gs.forEach(placeLayer);
   // 2) pull units toward relatives while keeping order and spacing
   sweeps((g, dir) => {
     const us = layers.get(g), n = us.length;
