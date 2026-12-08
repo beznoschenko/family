@@ -917,7 +917,7 @@ function openPerson(pid) {
         const sp = partnerOf(f, pid);
         const meta = [f.marriage_date || f.marriage_place ? `⚭ ${[fmtDate(f.marriage_date, f.marriage_q), f.marriage_place].filter(Boolean).join(', ')}` : '',
           f.divorce_date ? `розлучення ${fmtDate(f.divorce_date, f.divorce_q)}` : ''].filter(Boolean).join(' · ');
-        return `<div class="fam">${sp ? relRow(sp, `<button data-fam="${f.id}" title="Дані шлюбу">✎</button><button class="danger" data-unmarry="${f.id}" title="Прибрати шлюб">✕</button>`) : `<div class="muted">Другий з батьків невідомий <button data-addsp="${f.id}">+ Додати</button></div>`}
+        return `<div class="fam">${sp ? relRow(sp, `<button data-fam="${f.id}" title="Дата й місце шлюбу, розлучення">⚭ Шлюб</button><button class="danger" data-unmarry="${f.id}" title="Прибрати шлюб">✕</button>`) : `<div class="muted">Другий з батьків невідомий <button data-addsp="${f.id}">+ Додати</button></div>`}
           ${meta || f.facts?.marriage ? `<div class="meta">${esc(meta)}${badge(f.facts?.marriage)}</div>` : ''}
           <div class="kids">${f.children.map(c => relRow(c.person_id, badge({ c: c.conf, src: c.src, note: c.src_note }))).join('') || '<div class="muted" style="font-size:14px">Дітей не вказано</div>'}
           <div class="addrow"><button data-addkid="${f.id}">+ Дитина</button></div></div></div>`;
@@ -1081,6 +1081,8 @@ function addRelative(p, kind, famId) {
     <form id="arf"><div id="t_new">${newPersonFields(pre)}</div>
       <div id="t_old" hidden><label for="oldq">Пошук</label><input id="oldq" placeholder="Почніть вводити ім'я">
         <select id="oldp" size="8" style="margin-top:6px">${others.map(x => `<option value="${x.id}">${esc(fullName(x))} ${esc(years(x))}</option>`).join('')}</select></div>
+      ${kind === 'spouse' ? `<fieldset class="fieldset"><legend>Шлюб</legend>${dateInput('am_date', '', '', 'Дата шлюбу')}
+        <label for="am_place">Місце шлюбу</label><input id="am_place" placeholder="Напр.: Різдво-Богородична церква, м. Чорнобиль"></fieldset>` : ''}
       <div class="formacts"><button class="primary">Додати</button><button type="button" id="arc">Скасувати</button></div></form>`);
   let tab = 'new';
   $$('[data-tab]', modal).forEach(b => (b.onclick = () => {
@@ -1095,9 +1097,13 @@ function addRelative(p, kind, famId) {
       let other;
       if (tab === 'old') { other = +$('#oldp').value; if (!other) throw new Error('Оберіть людину зі списку'); }
       const targetFam = famId ?? ($('#kfam') ? ($('#kfam').value ? +$('#kfam').value : 0) : undefined);
+      const marr = kind === 'spouse' ? readDate('am_date') : null; // validate before creating anyone
       if (tab === 'new') other = await createFromFields();
       if (kind === 'father' || kind === 'mother') await linkParent(p.id, other);
-      if (kind === 'spouse') await linkSpouse(p.id, other, famId);
+      if (kind === 'spouse') {
+        const fid = await linkSpouse(p.id, other, famId), place = $('#am_place').value.trim();
+        if (marr[0] || place) await api('PATCH', `/api/families/${fid}`, { marriage_date: marr[0], marriage_q: marr[1], marriage_place: place });
+      }
       if (kind === 'child') await linkChild(p.id, other, targetFam);
       closeModal(); S.up.add(p.id); S.down.add(p.id); S.up.add(other); await reload(p.id);
     });
@@ -1123,8 +1129,8 @@ async function linkParent(child, parent) {
 async function linkSpouse(p, s, famId) {
   if (spousesOf(p).includes(s)) throw new Error('Цей шлюб уже є');
   const single = famId ? S.families.find(f => f.id === famId) : (S.spouseFams.get(p) || []).find(f => !partnerOf(f, p) && f.children.length);
-  if (single) return api('PATCH', `/api/families/${single.id}`, single.p1 === p ? { p2: s } : { p1: p, p2: s });
-  return api('POST', `/api/trees/${S.tree.id}/families`, { p1: p, p2: s });
+  if (single) { await api('PATCH', `/api/families/${single.id}`, single.p1 === p ? { p2: s } : { p1: p, p2: s }); return single.id; }
+  return (await api('POST', `/api/trees/${S.tree.id}/families`, { p1: p, p2: s })).id;
 }
 async function linkChild(p, c, famId) {
   if (childrenOf(p).includes(c)) throw new Error('Ця дитина вже додана');
