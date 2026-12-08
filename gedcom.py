@@ -12,6 +12,12 @@ def date_to_ged(d, q):
         return ""
     if d.startswith("--"):  # no year: GEDCOM needs a date phrase in parentheses
         return f"({int(d[5:])} {MONTHS[int(d[2:4]) - 1]})"
+    if ".." in d:
+        a, b = d.split("..")
+        return f"BET {a} AND {b}"
+    if "|" in d:  # GEDCOM has no "one of": interpreted date with the list as a phrase
+        ys = d.split("|")
+        return f"INT {ys[0]} ({' або '.join(ys)})"
     parts = d.split("-")
     out = parts[0]
     if len(parts) >= 2:
@@ -27,6 +33,12 @@ def ged_to_date(s):
     m = re.fullmatch(r"\((\d{1,2}) ([A-Z]{3})\)", s)
     if m and m.group(2) in MONTHS:
         return f"--{MONTHS.index(m.group(2)) + 1:02d}-{int(m.group(1)):02d}", "exact"
+    m = re.fullmatch(r"INT \d{4} \((\d{4}(?: (?:АБО|OR) \d{4})+)\)", s)
+    if m:
+        return "|".join(re.findall(r"\d{4}", m.group(1))), "exact"
+    m = re.fullmatch(r"BET (\d{4}) AND (\d{4})", s)
+    if m and int(m.group(1)) < int(m.group(2)):
+        return f"{m.group(1)}..{m.group(2)}", "exact"
     about = False
     m = re.match(r"(ABT|ABOUT|EST|CAL|BEF|AFT|BET|FROM|TO|INT)\.?\s+(.*)", s)
     if m:

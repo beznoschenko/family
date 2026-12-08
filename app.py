@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS attachments(
   mime TEXT DEFAULT '', has_thumb INTEGER DEFAULT 0, created REAL);
 """
 
-DATE_RE = re.compile(r"^(\d{4}(-\d{2}(-\d{2})?)?|--\d{2}-\d{2})?$")  # --MM-DD = day and month, year unknown
+DATE_RE = re.compile(r"^(\d{4}(-\d{2}(-\d{2})?)?|--\d{2}-\d{2}|\d{4}(\|\d{4})+|\d{4}\.\.\d{4})?$")
+# --MM-DD = day and month without year; 1882|1886 = one of these years; 1882..1886 = somewhere in between
 PERSON_F = ["surname", "given", "patronymic", "maiden", "sex", "birth_date", "birth_q", "death_date", "death_q",
             "deceased", "birth_place", "death_place", "burial_place", "bio", "photo_id", "facts"]
 FAMILY_F = ["p1", "p2", "marriage_date", "marriage_q", "marriage_place", "divorce_date", "divorce_q", "facts"]

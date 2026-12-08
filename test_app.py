@@ -57,7 +57,10 @@ def test_all():
     assert gedcom.date_to_ged("--11-26", "exact") == "(26 NOV)" and gedcom.ged_to_date("(26 NOV)") == ("--11-26", "exact")
     assert c.post(f"/api/trees/{tid}/persons", json={"given": "X", "birth_date": "--11-26"}).status_code == 200
     assert gedcom.ged_to_date("5 JUN 1930") == ("1930-06-05", "exact")
-    assert gedcom.ged_to_date("BET 1880 AND 1886") == ("1880", "about")
+    assert gedcom.ged_to_date("BET 1880 AND 1886") == ("1880..1886", "exact")
+    for d in ("1882|1886", "1882..1886"):
+        assert gedcom.ged_to_date(gedcom.date_to_ged(d, "exact")) == (d, "exact")
+    assert c.post(f"/api/trees/{tid}/persons", json={"given": "Y", "birth_date": "1882|1886"}).status_code == 200
 
     bk = c.get("/api/backup").content
     assert "rodovid.db" in zipfile.ZipFile(io.BytesIO(bk)).namelist()

@@ -39,6 +39,10 @@ const pad = n => String(n).padStart(2, '0');
 function parseDate(s) {
   s = (s || '').trim(); if (!s) return '';
   let m, y, mo, d;
+  // several possible years ("1882, 1886", "1882 або 1886") -> 1882|1886; a span ("1882-1886", "між 1882 і 1886") -> 1882..1886
+  const ys = s.match(/^\d{4}(\s*(,|\/|або|чи|;)\s*\d{4})+$/i) && s.match(/\d{4}/g);
+  if (ys) return ys.join('|');
+  if ((m = s.match(/^(?:між\s+)?(\d{4})\s*(?:-|–|—|\.\.|і|та|до)\s*(\d{4})$/i))) return +m[1] < +m[2] ? `${m[1]}..${m[2]}` : null;
   if ((m = s.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})$/))) [, d, mo, y] = m;
   else if ((m = s.match(/^(\d{1,2})[.\/-](\d{4})$/))) [, mo, y] = m;
   else if ((m = s.match(/^(\d{1,2})[.\/](\d{1,2})$/))) [, d, mo] = m; // day and month, year unknown
@@ -53,10 +57,13 @@ function parseDate(s) {
 function fmtDate(d, q) {
   if (!d) return '';
   if (d.startsWith('--')) return (q === 'about' ? 'бл. ' : '') + `${d.slice(5)}.${d.slice(2, 4)}`;
+  if (d.includes('|')) return (q === 'about' ? 'бл. ' : '') + d.split('|').join(' або ');
+  if (d.includes('..')) return (q === 'about' ? 'бл. ' : '') + d.replace('..', '–');
   const [y, m, dd] = d.split('-');
   return (q === 'about' ? 'бл. ' : '') + (dd ? `${dd}.${m}.${y}` : m ? `${m}.${y}` : y);
 }
-const yr = (d, q) => (!d ? '' : d.startsWith('--') ? fmtDate(d, q) : (q === 'about' ? '~' : '') + d.slice(0, 4));
+const yr = (d, q) => (!d ? '' : d.startsWith('--') ? fmtDate(d, q)
+  : (q === 'about' ? '~' : '') + (d.includes('|') ? d.split('|').join('/') : d.includes('..') ? d.replace('..', '–') : d.slice(0, 4)));
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const isDead = p => !!(p.deceased || p.death_date);
 function plural(n) {
@@ -71,7 +78,7 @@ function ageInfo(p) {
   if (end.startsWith('--')) return null;
   const approx = p.birth_q === 'about' || b.length < 10 || (dead && (p.death_q === 'about' || end.length < 10));
   let years = +end.slice(0, 4) - +b.slice(0, 4);
-  if (b.length >= 7 && end.length >= 7 && (end.slice(5) < b.slice(5))) years--; // birthday not reached yet
+  if (/^\d{4}-\d\d/.test(b) && /^\d{4}-\d\d/.test(end) && end.slice(5) < b.slice(5)) years--; // birthday not reached yet
   return years < 0 || (!dead && years > 110) ? null : { years, approx, dead }; // >110 and alive = death just not recorded
 }
 function ageText(p) {
@@ -845,7 +852,7 @@ function dateInput(id, value, q, label) {
 }
 function readDate(id) {
   const raw = $('#' + id).value, d = parseDate(raw);
-  if (d === null) throw new Error(`Не розумію дату «${raw}». Приклади: 05.06.1930, 05.06 (без року), 06.1930, 1930`);
+  if (d === null) throw new Error(`Не розумію дату «${raw}». Приклади: 05.06.1930, 05.06 (без року), 06.1930, 1930, 1882 або 1886, 1882-1886`);
   return [d, $('#' + id + '_q').checked ? 'about' : 'exact'];
 }
 function srcOptions(files, sel) {
