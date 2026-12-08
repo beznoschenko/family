@@ -349,6 +349,30 @@ const geo = b => (S.mode === 'h'
   ? { g0: b.x, g1: b.x + b.w, s0: b.y, sS: b.h }
   : { g0: b.y, g1: b.y + b.h, s0: b.x, sS: b.w });
 
+// Lane = how far below the parents a family's horizontal bar runs. Pick the lane order whose lines cross least:
+// a family's drop from its parents must not pass through a higher bar, its drops to children not through a lower one.
+function laneCrossings(order) {
+  let n = 0;
+  const inside = (x, f) => x > f.lo + 0.5 && x < f.hi - 0.5;
+  order.forEach((fi, i) => order.forEach((fj, j) => {
+    if (i === j) return;
+    if (j < i && inside(fi.s, fj)) n++;                        // fi's drop crosses fj's bar above it
+    if (j > i) fi.ks.forEach(k => { if (inside(k, fj)) n++; }); // fi's child lines cross fj's bar below
+  }));
+  return n;
+}
+function bestLanes(arr) {
+  if (arr.length < 2) return arr;
+  if (arr.length > 6) return arr; // shortcut: brute force only for up to 6 families in one gap (720 orders)
+  let best = arr, bestN = laneCrossings(arr);
+  const perm = (rest, acc) => {
+    if (!bestN) return;
+    if (!rest.length) { const n = laneCrossings(acc); if (n < bestN) { bestN = n; best = acc; } return; }
+    rest.forEach((x, i) => perm([...rest.slice(0, i), ...rest.slice(i + 1)], [...acc, x]));
+  };
+  perm(arr, []);
+  return best;
+}
 const FAM_COLORS = ['#8a7f6a', '#3e7cb1', '#c0702a', '#5f8f3a', '#9b5fa8', '#c0504d', '#2a9d8f', '#a8892a'];
 function edgesSVG(L) {
   let out = '', fi = 0;
@@ -359,9 +383,15 @@ function edgesSVG(L) {
     if (!ps.length || !f.children.some(c => L.box.has(c.person_id))) continue;
     const g = geo(L.box.get(ps[0])), key = Math.round(g.g1);
     if (!lanes.has(key)) lanes.set(key, []);
-    lanes.get(key).push({ f, s: ps.reduce((a, p) => { const q = geo(L.box.get(p)); return a + q.s0 + q.sS / 2; }, 0) / ps.length });
+    const ks = f.children.filter(c => L.box.has(c.person_id)).map(c => { const q = geo(L.box.get(c.person_id)); return q.s0 + q.sS / 2; });
+    const sa = ps.reduce((a, p) => { const q = geo(L.box.get(p)); return a + q.s0 + q.sS / 2; }, 0) / ps.length;
+    lanes.get(key).push({ f, s: sa, ks, lo: Math.min(sa, ...ks), hi: Math.max(sa, ...ks) });
   }
-  lanes.forEach(arr => { arr.sort((a, b) => a.s - b.s); arr.forEach((x, i) => laneOf.set(x.f.id, [i, arr.length])); });
+  lanes.forEach(arr => {
+    arr.sort((a, b) => a.s - b.s);
+    const order = bestLanes(arr);
+    order.forEach((x, i) => laneOf.set(x.f.id, [i, arr.length]));
+  });
   for (const f of S.families) {
     const partners = [f.p1, f.p2].filter(x => x && L.box.has(x));
     if (!partners.length) continue;
