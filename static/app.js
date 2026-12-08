@@ -877,7 +877,7 @@ function openPerson(pid) {
           <div class="kids">${f.children.map(c => relRow(c.person_id, badge({ c: c.conf, src: c.src }))).join('') || '<div class="muted" style="font-size:14px">Дітей не вказано</div>'}
           <div class="addrow"><button data-addkid="${f.id}">+ Дитина</button></div></div></div>`;
       }).join('')}
-      <div class="addrow"><button data-add="spouse">+ Чоловік / дружина</button>${sfs.length ? '' : '<button data-add="child">+ Дитина</button>'}</div>
+      <div class="addrow"><button data-add="spouse">+ Чоловік / дружина</button><button data-add="child">+ Дитина</button></div>
     </div>
     <div class="sec"><h4>Події<span class="sp"></span><button data-a="addev">+ Подія</button></h4>
       ${p.events.map(e => `<div class="ev"><b>${esc(e.type)}</b>${badge({ c: e.conf, src: e.src })} <button class="ghost" data-ev="${e.id}" aria-label="Редагувати">✎</button>
@@ -1019,7 +1019,7 @@ function addRelative(p, kind, famId) {
     child: { surname: fatherOfChild?.surname || '' },
   }[kind];
   const famSel = kind === 'child' && sfs.length && !famId
-    ? `<label for="kfam">Другий з батьків</label><select id="kfam">${sfs.map(f => `<option value="${f.id}">${esc(familyLabel(f, p.id))}</option>`).join('')}<option value="">невідомий / інший</option></select>` : '';
+    ? `<label for="kfam">Другий з батьків</label><select id="kfam"><option value="">не вказувати</option>${sfs.filter(f => partnerOf(f, p.id)).map(f => `<option value="${f.id}">${esc(familyLabel(f, p.id))}</option>`).join('')}</select>` : '';
   const others = S.persons.filter(x => x.id !== p.id).sort((a, b) => fullName(a).localeCompare(fullName(b), 'uk'));
   openModal(`<h3>${titles[kind]}</h3><div class="muted">для ${esc(fullName(p))}</div>${famSel}
     <div class="tabs"><button type="button" class="on" data-tab="new">Нова людина</button><button type="button" data-tab="old">Вибрати з дерева</button></div>
