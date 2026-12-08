@@ -30,7 +30,8 @@ def test_all():
     assert c.get(f"/api/trees").json()[0]["root_id"] == me
     f = c.post(f"/api/trees/{tid}/families", json={"p1": dad, "p2": mom, "children": [me],
                                                     "marriage_date": "1990"}).json()["id"]
-    c.put(f"/api/families/{f}/children/{me}", json={"conf": "c"})
+    c.put(f"/api/families/{f}/children/{me}", json={"conf": "c", "src_note": "Свідоцтво про народження"})
+    c.patch(f"/api/persons/{dad}", json={"facts": {"birth": {"c": "p", "note": "Метрична книга 1957, арк. 12"}}})
     assert c.post(f"/api/trees/{tid}/persons", json={"birth_date": "12.02.1997"}).status_code == 400
     c.post(f"/api/persons/{me}/events", json={"type": "Хрещення", "date": "1997-03"})
     up = c.post(f"/api/persons/{me}/files", files={"file": ("a.txt", b"hello", "text/plain")},
@@ -53,6 +54,9 @@ def test_all():
     assert v["events"][0]["type"] == "Хрещення"
     assert v["facts"]["birth"]["c"] == "c"
     assert d2["families"][0]["children"][0]["conf"] == "c"
+    assert d2["families"][0]["children"][0]["src_note"] == "Свідоцтво про народження"
+    dd = next(x for x in d2["persons"] if x["given"] == "Анатолій")
+    assert dd["facts"]["birth"] == {"c": "p", "note": "Метрична книга 1957, арк. 12"}
     assert gedcom.ged_to_date("ABT 1900") == ("1900", "about")
     assert gedcom.date_to_ged("--11-26", "exact") == "(26 NOV)" and gedcom.ged_to_date("(26 NOV)") == ("--11-26", "exact")
     assert c.post(f"/api/trees/{tid}/persons", json={"given": "X", "birth_date": "--11-26"}).status_code == 200

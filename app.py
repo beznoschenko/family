@@ -63,7 +63,7 @@ DATE_RE = re.compile(r"^(\d{4}(-\d{2}(-\d{2})?)?|--\d{2}-\d{2}|\d{4}(\|\d{4})+|\
 PERSON_F = ["surname", "given", "patronymic", "maiden", "sex", "birth_date", "birth_q", "death_date", "death_q",
             "deceased", "birth_place", "death_place", "burial_place", "bio", "photo_id", "facts"]
 FAMILY_F = ["p1", "p2", "marriage_date", "marriage_q", "marriage_place", "divorce_date", "divorce_q", "facts"]
-EVENT_F = ["type", "date", "date_q", "place", "descr", "conf", "src"]
+EVENT_F = ["type", "date", "date_q", "place", "descr", "conf", "src", "src_note"]
 
 
 def db():
@@ -77,6 +77,10 @@ def init():
     FILES.mkdir(parents=True, exist_ok=True)
     with db() as c:
         c.executescript(SCHEMA)
+        # added later: a source written as text (book, archive, link) next to the optional file
+        for table in ("events", "family_children"):
+            if "src_note" not in [r[1] for r in c.execute(f"PRAGMA table_info({table})")]:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN src_note TEXT DEFAULT ''")
 
 
 # ---------- auth ----------
@@ -362,9 +366,10 @@ async def child_put(fid: int, pid: int, req: Request):
     with db() as c:
         check_same_tree(c, tree_of(c, "families", fid), pid)
         src = int(b["src"]) if b.get("src") not in (None, "") else None
-        c.execute("""INSERT INTO family_children(family_id, person_id, conf, src) VALUES(?,?,?,?)
-                     ON CONFLICT(family_id, person_id) DO UPDATE SET conf=excluded.conf, src=excluded.src""",
-                  (fid, pid, b.get("conf", ""), src))
+        c.execute("""INSERT INTO family_children(family_id, person_id, conf, src, src_note) VALUES(?,?,?,?,?)
+                     ON CONFLICT(family_id, person_id) DO UPDATE SET conf=excluded.conf, src=excluded.src,
+                     src_note=excluded.src_note""",
+                  (fid, pid, b.get("conf", ""), src, str(b.get("src_note", ""))[:2000]))
     return {"ok": True}
 
 
@@ -546,8 +551,9 @@ async def gedcom_import(file: UploadFile = File(...), name: str = Form("")):
             fid = insert(c, "families", f)
             for k in kids:
                 if k in ids:
-                    c.execute("INSERT OR IGNORE INTO family_children(family_id, person_id, conf) VALUES(?,?,?)",
-                              (fid, ids[k], famc[k].get(fx, "")))
+                    link = famc[k].get(fx, {})
+                    c.execute("INSERT OR IGNORE INTO family_children(family_id, person_id, conf, src_note) VALUES(?,?,?,?)",
+                              (fid, ids[k], link.get("c", ""), link.get("note", "")))
         c.execute("UPDATE trees SET root_id=? WHERE id=?", (next(iter(ids.values())), tid))
     return {"id": tid, "persons": len(ids), "families": len(families)}
 

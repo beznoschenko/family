@@ -115,6 +115,10 @@ function badge(fact) {
   let s = fact.c ? `<span class="badge ${fact.c}">${CONF[fact.c]}</span>` : '';
   const f = fact.src && fileById(+fact.src);
   if (f) s += ` <a href="/files/${f.id}" target="_blank" title="Джерело: ${esc(f.caption || f.orig_name)}">📎</a>`;
+  if (fact.note) {
+    const n = fact.note.trim(), url = /^https?:\/\/\S+$/.test(n);
+    s += `<span class="srcnote">📖 ${url ? `<a href="${esc(n)}" target="_blank" rel="noopener">${esc(trunc(n, 60))}</a>` : esc(n)}</span>`;
+  }
   return s;
 }
 
@@ -125,7 +129,7 @@ function index() {
   const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
   for (const f of S.families) {
     for (const k of ['p1', 'p2']) if (f[k]) push(S.spouseFams, f[k], f);
-    for (const c of f.children) push(S.parentFams, c.person_id, { f, conf: c.conf, src: c.src });
+    for (const c of f.children) push(S.parentFams, c.person_id, { f, conf: c.conf, src: c.src, note: c.src_note });
   }
 }
 const partnerOf = (f, p) => (f.p1 === p ? f.p2 : f.p1);
@@ -861,9 +865,13 @@ function srcOptions(files, sel) {
 function factRow(key, fact, files) {
   return `<div class="factrow"><select id="fc_${key}" aria-label="Достовірність">
       <option value="">достовірність не вказано</option>${Object.entries(CONF).map(([k, v]) => `<option value="${k}" ${fact?.c === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-    <select id="fs_${key}" aria-label="Джерело">${srcOptions(files, fact?.src)}</select></div>`;
+    <select id="fs_${key}" aria-label="Документ-джерело">${srcOptions(files, fact?.src)}</select>
+    <input id="fn_${key}" value="${esc(fact?.note || '')}" placeholder="Джерело текстом: книга, архів, сторінка, посилання…" aria-label="Джерело текстом"></div>`;
 }
-function readFact(key) { const c = $('#fc_' + key).value, src = $('#fs_' + key).value; return c || src ? { c, src: src ? +src : null } : null; }
+function readFact(key) {
+  const c = $('#fc_' + key).value, src = $('#fs_' + key).value, note = $('#fn_' + key).value.trim();
+  return c || src || note ? { c, src: src ? +src : null, note } : null;
+}
 
 // ---------- person drawer ----------
 function closeDrawer() { drawer.hidden = true; S.openPid = null; }
@@ -899,7 +907,7 @@ function openPerson(pid) {
       ${!p.birth_date && !p.birth_place && !p.maiden && !dead && !p.burial_place ? '<div class="muted">Поки нічого не вказано.</div>' : ''}
     </div>
     <div class="sec"><h4>Батьки</h4>
-      ${parents.map(({ par, x }) => relRow(par, `${badge({ c: x.conf, src: x.src })}<button data-link="${x.f.id}" title="Достовірність зв'язку">✎</button><button class="danger" data-unlink="${x.f.id}" title="Прибрати зв'язок">✕</button>`)).join('') || '<div class="muted">Невідомі</div>'}
+      ${parents.map(({ par, x }) => relRow(par, `${badge({ c: x.conf, src: x.src, note: x.note })}<button data-link="${x.f.id}" title="Достовірність зв'язку">✎</button><button class="danger" data-unlink="${x.f.id}" title="Прибрати зв'язок">✕</button>`)).join('') || '<div class="muted">Невідомі</div>'}
       <div class="addrow">${!hasFather && parents.length < 2 ? '<button data-add="father">+ Батько</button>' : ''}${!hasMother && parents.length < 2 ? '<button data-add="mother">+ Мати</button>' : ''}</div>
     </div>
     ${sib.full.length ? `<div class="sec"><h4>Брати й сестри</h4>${sib.full.map(x => relRow(x)).join('')}</div>` : ''}
@@ -911,13 +919,13 @@ function openPerson(pid) {
           f.divorce_date ? `розлучення ${fmtDate(f.divorce_date, f.divorce_q)}` : ''].filter(Boolean).join(' · ');
         return `<div class="fam">${sp ? relRow(sp, `<button data-fam="${f.id}" title="Дані шлюбу">✎</button><button class="danger" data-unmarry="${f.id}" title="Прибрати шлюб">✕</button>`) : `<div class="muted">Другий з батьків невідомий <button data-addsp="${f.id}">+ Додати</button></div>`}
           ${meta || f.facts?.marriage ? `<div class="meta">${esc(meta)}${badge(f.facts?.marriage)}</div>` : ''}
-          <div class="kids">${f.children.map(c => relRow(c.person_id, badge({ c: c.conf, src: c.src }))).join('') || '<div class="muted" style="font-size:14px">Дітей не вказано</div>'}
+          <div class="kids">${f.children.map(c => relRow(c.person_id, badge({ c: c.conf, src: c.src, note: c.src_note }))).join('') || '<div class="muted" style="font-size:14px">Дітей не вказано</div>'}
           <div class="addrow"><button data-addkid="${f.id}">+ Дитина</button></div></div></div>`;
       }).join('')}
       <div class="addrow"><button data-add="spouse">+ Чоловік / дружина</button><button data-add="child">+ Дитина</button></div>
     </div>
     <div class="sec"><h4>Події<span class="sp"></span><button data-a="addev">+ Подія</button></h4>
-      ${p.events.map(e => `<div class="ev"><b>${esc(e.type)}</b>${badge({ c: e.conf, src: e.src })} <button class="ghost" data-ev="${e.id}" aria-label="Редагувати">✎</button>
+      ${p.events.map(e => `<div class="ev"><b>${esc(e.type)}</b>${badge({ c: e.conf, src: e.src, note: e.src_note })} <button class="ghost" data-ev="${e.id}" aria-label="Редагувати">✎</button>
         <div class="d">${esc([fmtDate(e.date, e.date_q), e.place].filter(Boolean).join(', '))}</div>${e.descr ? `<div class="bio">${esc(e.descr)}</div>` : ''}</div>`).join('') || '<div class="muted">Подій не додано</div>'}
     </div>
     ${p.bio ? `<div class="sec"><h4>Біографія й нотатки</h4><div class="bio">${esc(p.bio)}</div></div>` : ''}
@@ -1027,13 +1035,23 @@ function newPersonFields(pre) {
     <div><label for="n_sex">Стать</label><select id="n_sex"><option value="">невідомо</option><option value="m" ${pre.sex === 'm' ? 'selected' : ''}>чоловіча</option><option value="f" ${pre.sex === 'f' ? 'selected' : ''}>жіноча</option></select></div></div>
     ${dateInput('n_birth', '', '', 'Дата народження')}
     <label for="n_place">Місце народження</label><input id="n_place">
-    <label for="n_death">Дата смерті (якщо помер)</label><input id="n_death" placeholder="дд.мм.рррр, дд.мм, мм.рррр або рррр"><input type="checkbox" id="n_death_q" hidden>`;
+    <label for="n_death">Дата смерті (якщо помер)</label><input id="n_death" placeholder="дд.мм.рррр, дд.мм, мм.рррр або рррр"><input type="checkbox" id="n_death_q" hidden>
+    <label for="fc_new">Звідки відомо (для дат і місця)</label>
+    <div class="factrow"><select id="fc_new" aria-label="Достовірність"><option value="">достовірність не вказано</option>${Object.entries(CONF).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+      <input id="fn_new" placeholder="Джерело: книга, архів, посилання…" aria-label="Джерело текстом"></div>
+    <div class="muted" style="font-size:12.5px;margin-top:4px">Документ-файл можна прикріпити потім у картці людини.</div>`;
 }
 async function createFromFields() {
   const [birth_date, birth_q] = readDate('n_birth'), [death_date] = readDate('n_death');
   const body = { birth_date, birth_q, death_date, birth_place: $('#n_place').value.trim() };
   for (const k of ['surname', 'given', 'patronymic', 'sex']) body[k] = $('#n_' + k).value.trim();
   if (!body.surname && !body.given) throw new Error('Вкажіть хоча б прізвище або ім\'я');
+  const c = $('#fc_new').value, note = $('#fn_new').value.trim();
+  if (c || note) {
+    body.facts = {};
+    if (birth_date || body.birth_place || !death_date) body.facts.birth = { c, note };
+    if (death_date) body.facts.death = { c, note };
+  }
   return (await api('POST', `/api/trees/${S.tree.id}/persons`, body)).id;
 }
 function newPersonModal(title, pre, onDone) {
@@ -1097,7 +1115,7 @@ async function linkParent(child, parent) {
   const known = open.f.p1 || open.f.p2;
   const existing = (S.spouseFams.get(known) || []).find(f => partnerOf(f, known) === parent);
   if (existing) { // the two parents are already a couple: move the child into their family
-    await api('PUT', `/api/families/${existing.id}/children/${child}`, { conf: open.conf, src: open.src });
+    await api('PUT', `/api/families/${existing.id}/children/${child}`, { conf: open.conf, src: open.src, src_note: open.note });
     return api('DELETE', `/api/families/${open.f.id}/children/${child}`);
   }
   return api('PATCH', `/api/families/${open.f.id}`, open.f.p1 ? { p2: parent } : { p1: parent });
@@ -1127,12 +1145,12 @@ function editChildLink(famId, pid) {
   const f = S.families.find(x => x.id === famId), link = f.children.find(c => c.person_id === pid);
   const files = [pid, f.p1, f.p2].filter(Boolean).flatMap(x => S.P.get(x).files);
   openModal(`<h3>Зв'язок «дитина — батьки»</h3><div class="muted">${esc(fullName(S.P.get(pid)))} — ${esc([f.p1, f.p2].filter(Boolean).map(x => fullName(S.P.get(x))).join(' і '))}</div>
-    ${factRow('link', { c: link.conf, src: link.src }, files)}
+    ${factRow('link', { c: link.conf, src: link.src, note: link.src_note }, files)}
     <div class="formacts"><button class="primary" id="lok">Зберегти</button><button id="lno">Скасувати</button></div>`);
   $('#lno').onclick = closeModal;
   $('#lok').onclick = () => guarded(async () => {
-    const v = readFact('link') || { c: '', src: null };
-    await api('PUT', `/api/families/${famId}/children/${pid}`, { conf: v.c, src: v.src }); closeModal(); await reload(pid);
+    const v = readFact('link') || { c: '', src: null, note: '' };
+    await api('PUT', `/api/families/${famId}/children/${pid}`, { conf: v.c, src: v.src, src_note: v.note }); closeModal(); await reload(pid);
   });
 }
 
@@ -1165,15 +1183,15 @@ function editEvent(p, ev) {
     ${dateInput('ev_date', e0.date, e0.date_q, 'Дата')}
     <label for="ev_place">Місце</label><input id="ev_place" value="${esc(e0.place)}">
     <label for="ev_descr">Опис</label><textarea id="ev_descr" rows="3">${esc(e0.descr)}</textarea>
-    ${factRow('ev', { c: e0.conf, src: e0.src }, p.files)}
+    ${factRow('ev', { c: e0.conf, src: e0.src, note: e0.src_note }, p.files)}
     <div class="formacts"><button class="primary">Зберегти</button>${ev ? '<button type="button" class="danger" id="evdel">Видалити</button>' : ''}<button type="button" id="evno">Скасувати</button></div></form>`);
   $('#evno').onclick = closeModal;
   if (ev) $('#evdel').onclick = () => guarded(async () => { if (!confirm('Видалити подію?')) return; await api('DELETE', `/api/events/${ev.id}`); closeModal(); await reload(p.id); });
   $('#evf').onsubmit = e => {
     e.preventDefault();
     guarded(async () => {
-      const [date, date_q] = readDate('ev_date'), v = readFact('ev') || { c: '', src: null };
-      const body = { type: $('#ev_type').value.trim(), date, date_q, place: $('#ev_place').value.trim(), descr: $('#ev_descr').value.trim(), conf: v.c, src: v.src };
+      const [date, date_q] = readDate('ev_date'), v = readFact('ev') || { c: '', src: null, note: '' };
+      const body = { type: $('#ev_type').value.trim(), date, date_q, place: $('#ev_place').value.trim(), descr: $('#ev_descr').value.trim(), conf: v.c, src: v.src, src_note: v.note };
       if (ev) await api('PATCH', `/api/events/${ev.id}`, body); else await api('POST', `/api/persons/${p.id}/events`, body);
       closeModal(); await reload(p.id);
     });
