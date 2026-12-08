@@ -950,7 +950,7 @@ function editPerson(p) {
       <div><label for="e_given">Ім'я</label><input id="e_given" value="${esc(p.given)}"></div>
       <div><label for="e_patronymic">По батькові</label><input id="e_patronymic" value="${esc(p.patronymic)}"></div>
       <div><label for="e_sex">Стать</label><select id="e_sex"><option value="">невідомо</option><option value="m" ${p.sex === 'm' ? 'selected' : ''}>чоловіча</option><option value="f" ${p.sex === 'f' ? 'selected' : ''}>жіноча</option></select></div></div>
-    <label for="e_maiden">Дівоче прізвище</label><input id="e_maiden" value="${esc(p.maiden)}">${factRow('maiden', f.maiden, files)}
+    <div id="maidenBox" ${p.sex === 'm' ? 'hidden' : ''}><label for="e_maiden">Дівоче прізвище</label><input id="e_maiden" value="${esc(p.maiden)}">${factRow('maiden', f.maiden, files)}</div>
     <fieldset class="fieldset"><legend>Народження</legend>${dateInput('e_birth', p.birth_date, p.birth_q, 'Дата')}
       <label for="e_birth_place">Місце</label><input id="e_birth_place" value="${esc(p.birth_place)}">${factRow('birth', f.birth, files)}</fieldset>
     <fieldset class="fieldset"><legend>Смерть</legend>
@@ -965,6 +965,7 @@ function editPerson(p) {
   </form>`;
   const back = () => openPerson(p.id);
   $('#ecancel').onclick = back; $('#ecancel2').onclick = back;
+  $('#e_sex').onchange = () => ($('#maidenBox').hidden = $('#e_sex').value === 'm');
   $('#e_death').oninput = () => { const has = !!$('#e_death').value.trim(); $('#e_deceased').disabled = has; if (has) $('#e_deceased').checked = true; };
   $('#pf').onsubmit = e => {
     e.preventDefault();
@@ -974,6 +975,7 @@ function editPerson(p) {
       for (const k of ['maiden', 'birth', 'death', 'burial']) { const v = readFact(k); if (v) facts[k] = v; else delete facts[k]; }
       const body = { birth_date, birth_q, death_date, death_q, deceased: death_date ? 1 : $('#e_deceased').checked, facts };
       for (const k of ['surname', 'given', 'patronymic', 'maiden', 'sex', 'birth_place', 'death_place', 'burial_place', 'bio']) body[k] = $('#e_' + k).value.trim();
+      if (body.sex === 'm') { body.maiden = ''; delete facts.maiden; } // men have no maiden name
       await api('PATCH', `/api/persons/${p.id}`, body);
       await reload(p.id); openPerson(p.id); toast('Збережено');
     });
