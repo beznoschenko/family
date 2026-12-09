@@ -451,8 +451,9 @@ function photoSVG(p, cx, cy, r, href, big) {
 }
 
 // Coat for a person's cat: picked from the id, so it never changes between visits
-const COATS = [['#e07b39', '#f6c89a'], ['#2e2a28', '#f2efe9'], ['#8c8c8c', '#e6e6e6'], ['#f1e3c6', '#ffffff'],
-  ['#7a4a2a', '#e8cfae'], ['#f4f1ea', '#d98e4a'], ['#b5651d', '#2e2a28'], ['#5d6770', '#f2efe9'], ['#c9a36a', '#ffffff']];
+// fox coats: [fur, cheeks, inside of the ears] — red, fiery, golden, dark red, arctic white, silver
+const COATS = [['#e07b39', '#fff8ef', '#3a2a22'], ['#c8562a', '#fff3e6', '#2e2220'], ['#e6a04f', '#fff6e8', '#5a3a22'],
+  ['#b44a22', '#fbeee0', '#2a1e1a'], ['#ece7df', '#ffffff', '#9a9a9a'], ['#7d7f84', '#f0f0f0', '#2e2e30'], ['#d9823a', '#fdf1de', '#4a3020']];
 const CUBS = [['#e3b765', '#9a6526', '#a0561c'], ['#d9a441', '#8a5a22', '#8b4513'], ['#e8c27a', '#a8743a', '#b5651d'],
   ['#c98b2e', '#7a4a1c', '#6e3510'], ['#dcae5a', '#8f5e27', '#c2702a'], ['#b8792a', '#6e4218', '#5a2e0e']];
 function maneSVG(x, y, mane) {
@@ -483,7 +484,7 @@ function catSVG(p, b, L, imgHref) {
   const [base, spot, mane] = (lion ? CUBS : COATS)[h % (lion ? CUBS : COATS).length], pat = (h >>> 8) % 4;
   const x = b.x + (b.w - 50) / 2, y = b.y + 2;
   const circ = (cx, cy, r) => `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`;
-  const head = lion ? `M${x + 8},${y + 28}a17,16.5 0 1,0 34,0a17,16.5 0 1,0 -34,0` : `M${x + 5},${y + 20}L${x + 7},${y + 1}L${x + 19},${y + 12}H${x + 31}L${x + 43},${y + 1}L${x + 45},${y + 20}Q${x + 48},${y + 47} ${x + 25},${y + 48}Q${x + 2},${y + 47} ${x + 5},${y + 20}Z`;
+  const head = lion ? `M${x + 8},${y + 28}a17,16.5 0 1,0 34,0a17,16.5 0 1,0 -34,0` : `M${x + 3},${y + 22}L${x + 7},${y}L${x + 19},${y + 13}H${x + 31}L${x + 43},${y}L${x + 47},${y + 22}Q${x + 46},${y + 33} ${x + 25},${y + 47}Q${x + 4},${y + 33} ${x + 3},${y + 22}Z`;
   const href = imgHref(p), id = `c${p.id}`;
   let s = `<g class="card cat${dead ? ' dead' : ''}${root ? ' root' : ''}" data-pid="${p.id}">` +
     `<title>${esc(fullName(p))}${p.birth_place ? '\n' + esc(p.birth_place) : ''}</title>` +
@@ -494,16 +495,19 @@ function catSVG(p, b, L, imgHref) {
       `<path class="head" d="${head}" fill="none" stroke="#ddd6c9"/>`;
   } else {
     if (lion) s += lionFace(x, y, base, spot, mane, pat, id, head);
-    else s += `<clipPath id="${id}"><path d="${head}"/></clipPath><path class="head" d="${head}" fill="${base}" stroke="#00000022"/><g clip-path="url(#${id})">` +
-      [``, `<ellipse cx="${x + 25}" cy="${y + 44}" rx="13" ry="10" fill="${spot}"/>`,
-        `<path d="M${x + 25},${y}V${y + 50}H${x + 50}V${y}Z" fill="${spot}"/>`,
-        `<path d="M${x + 14},${y + 12}l4,9M${x + 25},${y + 11}v9M${x + 36},${y + 12}l-4,9" stroke="${spot}" stroke-width="3" stroke-linecap="round"/>`][pat] +
-      `</g><path d="M${x + 9},${y + 7}l1,8l6,-3z M${x + 41},${y + 7}l-1,8l-6,-3z" fill="#f2a7b5" opacity=".8"/>`;
+    else s += `<clipPath id="${id}"><path d="${head}"/></clipPath><path class="head" d="${head}" fill="${base}" stroke="#00000022"/>` +
+      `<path d="M${x + 9},${y + 5}L${x + 11},${y + 16}L${x + 17},${y + 13}Z M${x + 41},${y + 5}L${x + 39},${y + 16}L${x + 33},${y + 13}Z" fill="${mane}"/>` +
+      // white cheeks and muzzle
+      `<path d="M${x + 3},${y + 23}Q${x + 15},${y + 26} ${x + 25},${y + 33}Q${x + 35},${y + 26} ${x + 47},${y + 23}Q${x + 46},${y + 33} ${x + 25},${y + 47}Q${x + 4},${y + 33} ${x + 3},${y + 23}Z" fill="${spot}"/>` +
+      (pat === 1 ? `<path d="M${x + 25},${y + 14}l-2.5,8h5z" fill="${spot}" opacity=".9"/>` : '') +
+      `<ellipse cx="${x + 17}" cy="${y + 24}" rx="2.2" ry="2.7" fill="#2e2a28"/><ellipse cx="${x + 33}" cy="${y + 24}" rx="2.2" ry="2.7" fill="#2e2a28"/>` +
+      `<circle cx="${x + 17.7}" cy="${y + 23.2}" r=".8" fill="#fff"/><circle cx="${x + 33.7}" cy="${y + 23.2}" r=".8" fill="#fff"/>` +
+      `<ellipse cx="${x + 25}" cy="${y + 43.5}" rx="3.2" ry="2.3" fill="#2a1e1a"/>`;
   }
   s += `<rect x="${x + 13}" y="${y + 48}" width="24" height="4" rx="2" fill="${sexColor(p)}"/>`; // collar = sex
   // shape as well as colour, so sex is readable without telling blue from pink
   if (p.sex === 'm') s += `<path d="M${x + 25},${y + 50}l-7,-4.5v9zM${x + 25},${y + 50}l7,-4.5v9z" fill="#3e6fa8" stroke="#fff" stroke-width=".8"/><circle cx="${x + 25}" cy="${y + 50}" r="2" fill="#2c5585"/>`;
-  if (p.sex === 'f') { const bx = x + (lion ? 40 : 39), by = y + (lion ? 6 : 8);
+  if (p.sex === 'f') { const bx = x + (lion ? 40 : 38), by = y + (lion ? 6 : 9);
     s += `<path d="M${bx},${by}l-7,-5.5v11zM${bx},${by}l7,-5.5v11z" fill="#e0679a" stroke="#fff" stroke-width=".8"/><circle cx="${bx}" cy="${by}" r="2.2" fill="#b0507a"/>`; }
   const cx = b.x + b.w / 2, line = (cls, yy, t, n) => (t ? `<text class="${cls}" x="${cx}" y="${b.y + yy}" text-anchor="middle">${esc(trunc(t, n))}</text>` : '');
   s += line('cn', 66, p.given || p.surname || '?', 13) + line('cs', 77, p.surname, 14) + line('cs', 88, years(p).replace('нар. ', ''), 15);
@@ -633,7 +637,7 @@ async function showTree(tid) {
     <div class="toolbar">
       <button class="ghost" id="back" title="До списку дерев">←</button>
       <div class="title">${esc(S.tree.name)}</div>
-      <div class="seg"><button data-mode="h">Горизонтально</button><button data-mode="v">Картки</button><button data-mode="c">Котики</button><button data-mode="l">Левенята</button></div>
+      <div class="seg"><button data-mode="h">Горизонтально</button><button data-mode="v">Картки</button><button data-mode="c">Лисички</button><button data-mode="l">Левенята</button></div>
       <button id="colAll" title="Залишити тільки центральну людину">Згорнути все</button>
       <button id="expAll">Розгорнути все</button>
       <div class="search"><input id="q" placeholder="Пошук людини…" autocomplete="off"><div class="res" id="qres" hidden></div></div>
