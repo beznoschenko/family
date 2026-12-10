@@ -92,7 +92,7 @@ a { color: var(--accent); }
 .rel .mini { width: 30px; height: 30px; font-size: 13px; }
 .rel button { padding: 2px 8px; font-size: 13px; }
 .fam { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; }
-.fam .meta { font-size: 13px; color: var(--muted); margin: 2px 0 4px; }
+.fam .meta, .sec > .meta { font-size: 13px; color: var(--muted); margin: 2px 0 4px; }
 .kids { margin-left: 14px; border-left: 2px solid #ece5d7; padding-left: 10px; }
 .addrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .addrow button { font-size: 13px; padding: 5px 10px; }

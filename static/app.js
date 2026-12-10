@@ -352,7 +352,7 @@ const SVG_CSS = `
 .ttl{font:650 22px system-ui,sans-serif;fill:#2b2a27}
 .card.cat .bg,.card.cat:hover .bg,.card.cat.dead .bg,.card.cat.root .bg{fill:transparent;stroke:none}.cat:hover .head{stroke:#6f8a3c;stroke-width:2}.cat.root .head{stroke:#556b2f;stroke-width:3}
 .cat.dead .head,.cat.dead image{opacity:.7}.cn{font:650 10px system-ui,sans-serif;fill:#2b2a27}.cs{font:9px system-ui,sans-serif;fill:#7a756c}
-.mdot{fill:#d9534f}`;
+.mdot{fill:#d9534f;stroke:#fff;stroke-width:1.5;cursor:pointer}.mdot:hover{fill:#b52b27}`;
 
 const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 const pt = (g, s) => (S.mode === 'h' ? `${g},${s}` : `${s},${g}`);
@@ -414,7 +414,11 @@ function edgesSVG(L) {
     const sc = gs.map(g => g.s0 + g.sS / 2);
     gs.forEach((g, i) => (out += `<path class="${cls}" d="M${pt(g.g1, sc[i])}L${pt(bg, sc[i])}"/>`));
     if (partners.length === 2) out += `<path class="${cls}" d="M${pt(bg, sc[0])}L${pt(bg, sc[1])}"/>`;
-    if (partners.length === 2 && 'cl'.includes(S.mode)) { const [x, y] = pt(bg, (sc[0] + sc[1]) / 2).split(','); out += `<circle class="mdot" cx="${x}" cy="${y}" r="3"/>`; }
+    if (partners.length === 2) { // marriage dot: click it to edit the marriage date and place
+      const [x, y] = pt(bg, (sc[0] + sc[1]) / 2).split(',');
+      const m = [fmtDate(f.marriage_date, f.marriage_q), f.marriage_place].filter(Boolean).join(', ');
+      out += `<circle class="mdot" data-fam="${f.id}" cx="${x}" cy="${y}" r="${'cl'.includes(S.mode) ? 4 : 5}"><title>${m ? '⚭ ' + esc(m) : 'Шлюб: дату не вказано'} — натисніть, щоб змінити</title></circle>`;
+    }
     if (!kids.length) continue;
     const a = sc.reduce((x, y) => x + y, 0) / sc.length;
     const col = `style="stroke:${FAM_COLORS[fi++ % FAM_COLORS.length]}"`; // each family's lines to its children get their own colour
@@ -737,6 +741,8 @@ function setupPanZoom() {
 }
 
 function onTreeClick(t) {
+  const fam = t.closest?.('[data-fam]');
+  if (fam) return editFamily(S.families.find(f => f.id === +fam.dataset.fam));
   const tg = t.closest?.('[data-tg]');
   if (tg) {
     const [which, id] = tg.dataset.tg.split(':'), p = +id;
@@ -912,7 +918,8 @@ function openPerson(pid) {
     </div>
     <div class="sec"><h4>Батьки</h4>
       ${parents.map(({ par, x }) => relRow(par, `${badge({ c: x.conf, src: x.src, note: x.note })}<button data-link="${x.f.id}" title="Достовірність зв'язку">✎</button><button class="danger" data-unlink="${x.f.id}" title="Прибрати зв'язок">✕</button>`)).join('') || '<div class="muted">Невідомі</div>'}
-      <div class="addrow">${!hasFather && parents.length < 2 ? '<button data-add="father">+ Батько</button>' : ''}${!hasMother && parents.length < 2 ? '<button data-add="mother">+ Мати</button>' : ''}</div>
+      ${pfs.filter(x => x.f.p1 && x.f.p2).map(x => `<div class="meta">${x.f.marriage_date || x.f.marriage_place ? `⚭ ${esc([fmtDate(x.f.marriage_date, x.f.marriage_q), x.f.marriage_place].filter(Boolean).join(', '))}` : 'Шлюб батьків: дату не вказано'}${badge(x.f.facts?.marriage)}</div>`).join('')}
+      <div class="addrow">${pfs.filter(x => x.f.p1 && x.f.p2).map(x => `<button data-fam="${x.f.id}">⚭ Шлюб батьків</button>`).join('')}${!hasFather && parents.length < 2 ? '<button data-add="father">+ Батько</button>' : ''}${!hasMother && parents.length < 2 ? '<button data-add="mother">+ Мати</button>' : ''}</div>
     </div>
     ${sib.full.length ? `<div class="sec"><h4>Брати й сестри</h4>${sib.full.map(x => relRow(x)).join('')}</div>` : ''}
     ${sib.half.length ? `<div class="sec"><h4>Зведені брати й сестри</h4>${sib.half.map(x => relRow(x)).join('')}</div>` : ''}
