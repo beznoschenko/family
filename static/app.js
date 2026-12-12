@@ -287,6 +287,17 @@ function layout(vis) {
   best.forEach((arr, g) => { layers.set(g, arr.map(x => { x.u.members = x.m; return x.u; })); placeLayer(g); });
   // polish: swap neighbouring units / flip couples while that removes crossings
   const local = g => crossPair(g - 1) + crossPair(g);
+  // moving a unit takes its descendants along: re-sort the layers below by their parents' places (stable)
+  const sortDown = g0 => gs.filter(g => g > g0 && layers.has(g - 1)).forEach(g => {
+    const ix = new Map(); let i = 0, last = -1;
+    layers.get(g - 1).forEach(u => u.members.forEach(p => ix.set(p, i++)));
+    const k = new Map(layers.get(g).map(u => {
+      const ps = u.members.flatMap(m => parentsOf(m).filter(x => ix.has(x)).map(x => ix.get(x)));
+      if (ps.length) last = ps.reduce((a, b) => a + b, 0) / ps.length;
+      return [u, last];
+    }));
+    layers.get(g).sort((a, b) => k.get(a) - k.get(b));
+  });
   for (let pass = 0, better = true; better && pass < 30; pass++) {
     better = false;
     for (const g of gs) {
@@ -307,7 +318,14 @@ function layout(vis) {
             if (fixed) break;
           }
         }
-        if (fixed) better = true; else sw(us, i);
+        if (!fixed) {
+          sw(us, i);
+          const total = crossings(), keep = gs.filter(g2 => g2 > g).map(g2 => [g2, [...layers.get(g2)]]);
+          sw(us, i); sortDown(g);
+          if (crossings() < total) fixed = true;
+          else { sw(us, i); keep.forEach(([g2, a]) => layers.set(g2, a)); }
+        }
+        if (fixed) better = true;
       }
       for (const u of us) {
         if (u.members.length !== 2) continue;

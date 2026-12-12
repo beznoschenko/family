@@ -38,4 +38,5 @@ pip install -r requirements.txt
 python3 app.py setpass      # пароль
 python3 app.py              # http://127.0.0.1:8820
 python3 test_app.py         # самоперевірка сервера
+node test_layout.js         # самоперевірка розкладки дерева
 ```
