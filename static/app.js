@@ -345,6 +345,16 @@ function layout(vis) {
     let prev = -Infinity;
     us.forEach((u, i) => { const x = Math.max((L[i] + R[i]) / 2, prev); setUnit(u, x); prev = x + uw(u) + d.gapU; });
   });
+  // a couple where only one partner has parents in view: that partner stands on the parents' side,
+  // so their line doesn't drop under a parent's other family (no change to the order of units)
+  layers.forEach(us => us.forEach(u => {
+    if (u.members.length !== 2) return;
+    const [a, b] = u.members.map(m => nb(m, -1)), has = a.length ? 0 : b.length ? 1 : -1;
+    if (has < 0 || (a.length && b.length)) return;
+    const pc = (has ? b : a).reduce((s, x) => s + center(x), 0) / (has ? b : a).length;
+    const c = u.x + uw(u) / 2;
+    if (has ? pc < c : pc > c) { u.members.reverse(); setUnit(u, u.x); }
+  }));
   let minS = Infinity; pos.forEach(v => (minS = Math.min(minS, v)));
   const box = new Map();
   for (const [p, s] of pos) {
@@ -402,6 +412,9 @@ function bestLanes(arr) {
   perm(arr, []);
   return best;
 }
+// a lone parent's line to the children starts off-centre, toward the children, so it doesn't run along
+// the line from that parent's marriage to a child standing right below them
+const soloS = (s, sS, ks) => (ks.length ? s + Math.sign(ks.reduce((a, b) => a + b, 0) / ks.length - s) * sS / 4 : s);
 const FAM_COLORS = ['#8a7f6a', '#3e7cb1', '#c0702a', '#5f8f3a', '#9b5fa8', '#c0504d', '#2a9d8f', '#a8892a'];
 function edgesSVG(L) {
   let out = '', fi = 0;
@@ -413,7 +426,8 @@ function edgesSVG(L) {
     const g = geo(L.box.get(ps[0])), key = Math.round(g.g1);
     if (!lanes.has(key)) lanes.set(key, []);
     const ks = f.children.filter(c => L.box.has(c.person_id)).map(c => { const q = geo(L.box.get(c.person_id)); return q.s0 + q.sS / 2; });
-    const sa = ps.reduce((a, p) => { const q = geo(L.box.get(p)); return a + q.s0 + q.sS / 2; }, 0) / ps.length;
+    let sa = ps.reduce((a, p) => { const q = geo(L.box.get(p)); return a + q.s0 + q.sS / 2; }, 0) / ps.length;
+    if (ps.length === 1) sa = soloS(sa, g.sS, ks);
     lanes.get(key).push({ f, s: sa, ks, lo: Math.min(sa, ...ks), hi: Math.max(sa, ...ks) });
   }
   lanes.forEach(arr => {
@@ -430,6 +444,7 @@ function edgesSVG(L) {
     const bg = Math.max(...gs.map(g => g.g1)) + 12;
     const cls = f.divorce_date ? 'ln div' : 'ln';
     const sc = gs.map(g => g.s0 + g.sS / 2);
+    if (partners.length === 1) sc[0] = soloS(sc[0], gs[0].sS, kids.map(c => { const q = geo(L.box.get(c.person_id)); return q.s0 + q.sS / 2; }));
     gs.forEach((g, i) => (out += `<path class="${cls}" d="M${pt(g.g1, sc[i])}L${pt(bg, sc[i])}"/>`));
     if (partners.length === 2) out += `<path class="${cls}" d="M${pt(bg, sc[0])}L${pt(bg, sc[1])}"/>`;
     if (partners.length === 2) { // marriage dot: click it to edit the marriage date and place
