@@ -101,7 +101,7 @@ a { color: var(--accent); }
 .file { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #faf8f4; font-size: 13px; position: relative;
   display: grid; grid-template-columns: 120px 1fr; grid-template-rows: 1fr auto; }
 .file .th { position: relative; grid-row: 1 / 3; min-height: 110px; height: 100%; display: grid; place-items: center; background: #eee8dc; cursor: pointer; overflow: hidden; }
-.file .th img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.file .th img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #f3efe6; }
 .file .th span { font-size: 26px; }
 .file .cap { padding: 7px 10px; min-height: 30px; word-break: break-word; }
 .file .fdescr { margin-top: 3px; font-size: .9em; white-space: pre-wrap; }
