@@ -1254,13 +1254,19 @@ function uploadModal(p) {
   openModal(`<h3>Додати документи й фото</h3><form id="uf">
     <label for="uff">Файли (можна кілька)</label><input id="uff" type="file" multiple accept="image/*,application/pdf,.doc,.docx,.txt" required>
     <label>Тип</label><label class="inline"><input type="radio" name="uk" value="photo" checked> фото людини</label><label class="inline"><input type="radio" name="uk" value="doc"> документ</label>
-    <label for="ucap">Підпис</label><input id="ucap" placeholder="Напр.: Метрична книга, 1909, запис №12">
-    <label for="usrc">Звідки</label><input id="usrc" placeholder="Архів, фонд/опис/справа, сайт або посилання">
-    <label for="udescr">Про що документ</label><textarea id="udescr" rows="3" placeholder="Що в ньому сказано, кого стосується"></textarea>
+    <div id="uper"></div>
     <label class="inline"><input type="checkbox" id="umain" ${p.photo_id ? '' : 'checked'}> зробити головним фото (перше зображення)</label>
     <div class="err" id="uerr"></div>
     <div class="formacts"><button class="primary" id="ugo">Завантажити</button><button type="button" id="uno">Скасувати</button></div></form>`);
   $('#uno').onclick = closeModal;
+  // each chosen file gets its own caption, source and description, so they can't get mixed up
+  $('#uff').onchange = () => {
+    const one = $('#uff').files.length === 1;
+    $('#uper').innerHTML = [...$('#uff').files].map((f, i) => `<fieldset class="ufile">${one ? '' : `<legend>${esc(f.name)}</legend>`}
+      <label for="ucap${i}">Підпис</label><input id="ucap${i}" placeholder="Напр.: Метрична книга, 1909, запис №12">
+      <label for="usrc${i}">Звідки</label><input id="usrc${i}" placeholder="Архів, фонд/опис/справа, сайт або посилання">
+      <label for="udescr${i}">Про що документ</label><textarea id="udescr${i}" rows="3" placeholder="Що в ньому сказано, кого стосується"></textarea></fieldset>`).join('');
+  };
   $('#uf').onsubmit = e => {
     e.preventDefault();
     guarded(async () => {
@@ -1269,7 +1275,7 @@ function uploadModal(p) {
       $('#ugo').disabled = true;
       for (const [i, f] of files.entries()) {
         $('#uerr').textContent = `Завантажую ${i + 1} з ${files.length}…`;
-        const fd = new FormData(); fd.append('file', f); fd.append('caption', $('#ucap').value); fd.append('kind', kind); fd.append('source', $('#usrc').value); fd.append('descr', $('#udescr').value);
+        const fd = new FormData(); fd.append('file', f); fd.append('caption', $(`#ucap${i}`).value); fd.append('kind', kind); fd.append('source', $(`#usrc${i}`).value); fd.append('descr', $(`#udescr${i}`).value);
         const isImg = f.type.startsWith('image/');
         if (main && isImg) { fd.append('main', '1'); main = false; }
         await api('POST', `/api/persons/${p.id}/files`, fd, true);

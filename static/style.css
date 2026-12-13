@@ -142,3 +142,5 @@ a { color: var(--accent); }
   .fact { grid-template-columns: 100px 1fr; }
   .grid2 { grid-template-columns: 1fr; }
 }
+.ufile { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px 10px; margin: 8px 0; }
+.ufile legend { font-weight: 600; padding: 0 4px; word-break: break-all; }
