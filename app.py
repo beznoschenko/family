@@ -490,6 +490,7 @@ def file_delete(aid: int):
 
 
 @app.get("/files/{aid}")
+# no-cache: deleting the newest file frees its id for the next upload, so a cached /files/<id> would show the old image
 def file_get(aid: int, thumb: int = 0, dl: int = 0):
     with db() as c:
         r = c.execute("SELECT * FROM attachments WHERE id=?", (aid,)).fetchone()
@@ -497,11 +498,11 @@ def file_get(aid: int, thumb: int = 0, dl: int = 0):
         raise HTTPException(404)
     if thumb and r["has_thumb"]:
         return FileResponse(FILES / (r["stored"] + ".t.jpg"), media_type="image/jpeg",
-                            headers={"Cache-Control": "private, max-age=86400"})
+                            headers={"Cache-Control": "private, no-cache"})
     return FileResponse(FILES / r["stored"], media_type=r["mime"] or None,
                         filename=r["orig_name"] or r["stored"],
                         content_disposition_type="attachment" if dl else "inline",
-                        headers={"Cache-Control": "private, max-age=86400"})
+                        headers={"Cache-Control": "private, no-cache"})
 
 
 # ---------- GEDCOM ----------
