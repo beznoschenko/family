@@ -38,9 +38,12 @@ def test_all():
     up = c.post(f"/api/persons/{me}/files", files={"file": ("a.txt", b"hello", "text/plain")},
                 data={"caption": "Свідоцтво", "kind": "doc", "source": "ЦДІАК ф.127", "descr": "Батьки: Яків і Ксенія"})
     aid = up.json()["id"]
-    c.patch(f"/api/files/{aid}", json={"descr": "Батьки: Яків Павлович і Ксенія Марківна"})
+    c.patch(f"/api/files/{aid}", json={"descr": "Батьки: Яків Павлович і Ксенія Марківна", "grp": "g1"})
+    c.post(f"/api/persons/{me}/files", files={"file": ("b.txt", b"page2", "text/plain")}, data={"caption": "Свідоцтво", "grp": "g1"})
     fl = next(x for x in c.get(f"/api/trees/{tid}/data").json()["persons"] if x["id"] == me)["files"][0]
     assert fl["source"] == "ЦДІАК ф.127" and fl["descr"].startswith("Батьки: Яків Павлович")
+    fls = next(x for x in c.get(f"/api/trees/{tid}/data").json()["persons"] if x["id"] == me)["files"]
+    assert [x["grp"] for x in fls] == ["g1", "g1"]  # two pages of one document
     assert c.get(f"/files/{aid}").content == b"hello"
     d = c.get(f"/api/trees/{tid}/data").json()
     sv = next(x for x in d["persons"] if x["id"] == sava)
