@@ -81,6 +81,11 @@ def init():
         for table in ("events", "family_children"):
             if "src_note" not in [r[1] for r in c.execute(f"PRAGMA table_info({table})")]:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN src_note TEXT DEFAULT ''")
+        # added later: where a file comes from, and what the document says
+        have = [r[1] for r in c.execute("PRAGMA table_info(attachments)")]
+        for col in ("source", "descr"):
+            if col not in have:
+                c.execute(f"ALTER TABLE attachments ADD COLUMN {col} TEXT DEFAULT ''")
 
 
 # ---------- auth ----------
@@ -430,7 +435,7 @@ def _thumb(path):
 
 @app.post("/api/persons/{pid}/files")
 async def file_upload(pid: int, file: UploadFile = File(...), caption: str = Form(""), kind: str = Form("doc"),
-                      main: str = Form("")):
+                      main: str = Form(""), source: str = Form(""), descr: str = Form("")):
     ext = Path(file.filename or "").suffix.lower()[:10]
     if not re.fullmatch(r"\.[a-z0-9]+|", ext):
         ext = ""
@@ -453,7 +458,7 @@ async def file_upload(pid: int, file: UploadFile = File(...), caption: str = For
             _rm_file(stored)
             raise
         aid = insert(c, "attachments", dict(person_id=pid, kind=kind if kind in ("doc", "photo") else "doc",
-                                            caption=caption[:2000], orig_name=(file.filename or "")[:300],
+                                            caption=caption[:2000], source=source[:2000], descr=descr[:10000], orig_name=(file.filename or "")[:300],
                                             stored=stored, mime=file.content_type or "", has_thumb=thumb,
                                             created=time.time()))
         if main:
@@ -464,7 +469,7 @@ async def file_upload(pid: int, file: UploadFile = File(...), caption: str = For
 @app.patch("/api/files/{aid}")
 async def file_patch(aid: int, req: Request):
     b = await req.json()
-    row = {k: str(b[k]) for k in ("caption", "kind") if k in b}
+    row = {k: str(b[k]) for k in ("caption", "kind", "source", "descr") if k in b}
     with db() as c:
         update(c, "attachments", aid, row)
     return {"ok": True}
@@ -607,6 +612,7 @@ async def restore(file: UploadFile = File(...)):
         shutil.move(str(tmpdir / "files"), FILES)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+    init()  # an older backup may lack newer columns
     return {"ok": True}
 
 

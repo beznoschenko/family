@@ -36,8 +36,11 @@ def test_all():
     assert c.post(f"/api/trees/{tid}/persons", json={"birth_date": "12.02.1997"}).status_code == 400
     c.post(f"/api/persons/{me}/events", json={"type": "Хрещення", "date": "1997-03"})
     up = c.post(f"/api/persons/{me}/files", files={"file": ("a.txt", b"hello", "text/plain")},
-                data={"caption": "Свідоцтво", "kind": "doc"})
+                data={"caption": "Свідоцтво", "kind": "doc", "source": "ЦДІАК ф.127", "descr": "Батьки: Яків і Ксенія"})
     aid = up.json()["id"]
+    c.patch(f"/api/files/{aid}", json={"descr": "Батьки: Яків Павлович і Ксенія Марківна"})
+    fl = next(x for x in c.get(f"/api/trees/{tid}/data").json()["persons"] if x["id"] == me)["files"][0]
+    assert fl["source"] == "ЦДІАК ф.127" and fl["descr"].startswith("Батьки: Яків Павлович")
     assert c.get(f"/files/{aid}").content == b"hello"
     d = c.get(f"/api/trees/{tid}/data").json()
     sv = next(x for x in d["persons"] if x["id"] == sava)

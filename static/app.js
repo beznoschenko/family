@@ -976,8 +976,8 @@ function openPerson(pid) {
     <div class="sec"><h4>Документи й фото<span class="sp"></span><button data-a="upload">+ Додати</button></h4>
       <div class="files">${p.files.map(f => `<div class="file">${f.id === p.photo_id ? '<span class="star">★ головне</span>' : ''}
         <div class="th" data-view="${f.id}">${f.has_thumb ? `<img src="/files/${f.id}?thumb=1" alt="">` : `<span>${(f.mime || '').includes('pdf') ? '📄' : '📎'}</span>`}</div>
-        <div class="cap">${esc(f.caption || f.orig_name)}<div class="muted">${f.kind === 'photo' ? 'фото' : 'документ'}</div></div>
-        <div class="fx"><button data-fedit="${f.id}" title="Підпис">✎</button>${f.has_thumb && f.id !== p.photo_id ? `<button data-fmain="${f.id}" title="Зробити головним фото">★</button>` : ''}<a href="/files/${f.id}?dl=1"><button title="Завантажити">⬇</button></a><button class="danger" data-fdel="${f.id}" title="Видалити">🗑</button></div></div>`).join('')}</div>
+        <div class="cap">${esc(f.caption || f.orig_name)}<div class="muted">${f.kind === 'photo' ? 'фото' : 'документ'}</div>${f.source ? `<div class="muted">Звідки: ${esc(f.source)}</div>` : ''}${f.descr ? `<div class="fdescr">${esc(f.descr)}</div>` : ''}</div>
+        <div class="fx"><button data-fedit="${f.id}" title="Підпис, джерело, опис">✎</button>${f.has_thumb && f.id !== p.photo_id ? `<button data-fmain="${f.id}" title="Зробити головним фото">★</button>` : ''}<a href="/files/${f.id}?dl=1"><button title="Завантажити">⬇</button></a><button class="danger" data-fdel="${f.id}" title="Видалити">🗑</button></div></div>`).join('')}</div>
       ${p.files.length ? '' : '<div class="muted">Файлів немає</div>'}
     </div>
     <div class="sec"><button class="danger" data-a="delete">Видалити людину</button></div>
@@ -1020,10 +1020,12 @@ function bindPerson(p) {
   on('[data-fedit]', el => {
     const f = p.files.find(x => x.id === +el.dataset.fedit);
     openModal(`<h3>Файл</h3><label>Підпис</label><input id="fcap" value="${esc(f.caption)}">
+      <label for="fsrc">Звідки</label><input id="fsrc" value="${esc(f.source || '')}" placeholder="Напр.: ЦДІАК ф.127 оп.1078 спр.2432, Archium; або посилання">
+      <label for="fdescr">Про що документ</label><textarea id="fdescr" rows="4" placeholder="Що в ньому сказано, кого стосується">${esc(f.descr || '')}</textarea>
       <label>Тип</label><select id="fkind"><option value="photo" ${f.kind === 'photo' ? 'selected' : ''}>Фото</option><option value="doc" ${f.kind === 'doc' ? 'selected' : ''}>Документ</option></select>
       <div class="formacts"><button class="primary" id="fok">Зберегти</button><button id="fno">Скасувати</button></div>`);
     $('#fno').onclick = closeModal;
-    $('#fok').onclick = () => guarded(async () => { await api('PATCH', `/api/files/${f.id}`, { caption: $('#fcap').value, kind: $('#fkind').value }); closeModal(); await reload(pid); });
+    $('#fok').onclick = () => guarded(async () => { await api('PATCH', `/api/files/${f.id}`, { caption: $('#fcap').value, kind: $('#fkind').value, source: $('#fsrc').value, descr: $('#fdescr').value }); closeModal(); await reload(pid); });
   });
   on('[data-fdel]', async el => {
     if (!confirm('Видалити файл назавжди?')) return;
@@ -1253,6 +1255,8 @@ function uploadModal(p) {
     <label for="uff">Файли (можна кілька)</label><input id="uff" type="file" multiple accept="image/*,application/pdf,.doc,.docx,.txt" required>
     <label>Тип</label><label class="inline"><input type="radio" name="uk" value="photo" checked> фото людини</label><label class="inline"><input type="radio" name="uk" value="doc"> документ</label>
     <label for="ucap">Підпис</label><input id="ucap" placeholder="Напр.: Метрична книга, 1909, запис №12">
+    <label for="usrc">Звідки</label><input id="usrc" placeholder="Архів, фонд/опис/справа, сайт або посилання">
+    <label for="udescr">Про що документ</label><textarea id="udescr" rows="3" placeholder="Що в ньому сказано, кого стосується"></textarea>
     <label class="inline"><input type="checkbox" id="umain" ${p.photo_id ? '' : 'checked'}> зробити головним фото (перше зображення)</label>
     <div class="err" id="uerr"></div>
     <div class="formacts"><button class="primary" id="ugo">Завантажити</button><button type="button" id="uno">Скасувати</button></div></form>`);
@@ -1265,7 +1269,7 @@ function uploadModal(p) {
       $('#ugo').disabled = true;
       for (const [i, f] of files.entries()) {
         $('#uerr').textContent = `Завантажую ${i + 1} з ${files.length}…`;
-        const fd = new FormData(); fd.append('file', f); fd.append('caption', $('#ucap').value); fd.append('kind', kind);
+        const fd = new FormData(); fd.append('file', f); fd.append('caption', $('#ucap').value); fd.append('kind', kind); fd.append('source', $('#usrc').value); fd.append('descr', $('#udescr').value);
         const isImg = f.type.startsWith('image/');
         if (main && isImg) { fd.append('main', '1'); main = false; }
         await api('POST', `/api/persons/${p.id}/files`, fd, true);
