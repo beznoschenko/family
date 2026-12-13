@@ -974,11 +974,11 @@ function openPerson(pid) {
     </div>
     ${p.bio ? `<div class="sec"><h4>Біографія й нотатки</h4><div class="bio">${esc(p.bio)}</div></div>` : ''}
     <div class="sec"><h4>Документи й фото<span class="sp"></span><button data-a="upload">+ Додати</button></h4>
-      <div class="files">${fileGroups(p.files).map(([gid, g]) => { const f = g[0]; return `<div class="file">${g.some(x => x.id === p.photo_id) ? '<span class="star">★ головне</span>' : ''}
+      <div class="files">${fileGroups(filesFor(p)).map(([gid, g]) => { const f = g[0], mine = f.person_id === p.id; return `<div class="file">${g.some(x => x.id === p.photo_id) ? '<span class="star">★ головне</span>' : ''}
         <div class="thc">${g.map(x => `<div class="th" data-view="${x.id}?v=${x.created}" title="${g.length > 1 ? 'Сторінка ' + (g.indexOf(x) + 1) : ''}">${x.has_thumb ? `<img src="/files/${x.id}?thumb=1&v=${x.created}" alt="">` : `<span>${(x.mime || '').includes('pdf') ? '📄' : '📎'}</span>`}</div>`).join('')}</div>
-        <div class="cap">${esc(f.caption || f.orig_name)}<div class="muted">${f.kind === 'photo' ? 'фото' : 'документ'}${g.length > 1 ? ` · ${g.length} стор.` : ''}</div>${f.source ? `<div class="muted">Звідки: ${esc(f.source)}</div>` : ''}${f.descr ? `<div class="fdescr">${esc(f.descr)}</div>` : ''}</div>
-        <div class="fx"><button data-fedit="${gid}" title="Підпис, джерело, опис">✎</button><button data-fadd="${gid}" title="Додати сторінку до цього документа">＋ стор.</button>${f.has_thumb && !g.some(x => x.id === p.photo_id) ? `<button data-fmain="${f.id}" title="Зробити головним фото">★</button>` : ''}${g.map((x, i) => `<a href="/files/${x.id}?dl=1&v=${x.created}"><button title="Завантажити${g.length > 1 ? ' стор. ' + (i + 1) : ''}">⬇${g.length > 1 ? i + 1 : ''}</button></a>`).join('')}<button class="danger" data-fdel="${gid}" title="Видалити">🗑</button></div></div>`; }).join('')}</div>
-      ${p.files.length ? '' : '<div class="muted">Файлів немає</div>'}
+        <div class="cap">${esc(f.caption || f.orig_name)}<div class="muted">${f.kind === 'photo' ? 'фото' : 'документ'}${g.length > 1 ? ` · ${g.length} стор.` : ''}</div>${f.source ? `<div class="muted">Звідки: ${esc(f.source)}</div>` : ''}${f.descr ? `<div class="fdescr">${esc(f.descr)}</div>` : ''}${mine ? '' : `<div class="muted">запис про шлюб, з картки: <span class="who" data-go="${f.person_id}">${esc(fullName(S.P.get(f.person_id)))}</span></div>`}</div>
+        <div class="fx"><button data-fedit="${gid}" title="Підпис, джерело, опис">✎</button>${mine ? `<button data-fadd="${gid}" title="Додати сторінку до цього документа">＋ стор.</button>` : ''}${mine && f.has_thumb && !g.some(x => x.id === p.photo_id) ? `<button data-fmain="${f.id}" title="Зробити головним фото">★</button>` : ''}${g.map((x, i) => `<a href="/files/${x.id}?dl=1&v=${x.created}"><button title="Завантажити${g.length > 1 ? ' стор. ' + (i + 1) : ''}">⬇${g.length > 1 ? i + 1 : ''}</button></a>`).join('')}${mine ? `<button class="danger" data-fdel="${gid}" title="Видалити">🗑</button>` : ''}</div></div>`; }).join('')}</div>
+      ${filesFor(p).length ? '' : '<div class="muted">Файлів немає</div>'}
     </div>
     <div class="sec"><button class="danger" data-a="delete">Видалити людину</button></div>
   </div>`;
@@ -1017,7 +1017,7 @@ function bindPerson(p) {
   on('[data-a="upload"]', () => uploadModal(p));
   on('[data-view]', el => window.open(`/files/${el.dataset.view}`, '_blank'));
   on('[data-fmain]', async el => { await api('PATCH', `/api/persons/${pid}`, { photo_id: +el.dataset.fmain }); await reload(pid); });
-  const group = gid => fileGroups(p.files).find(([k]) => k === gid)[1];
+  const group = gid => fileGroups(filesFor(p)).find(([k]) => k === gid)[1];
   on('[data-fadd]', el => uploadModal(p, group(el.dataset.fadd)));
   on('[data-fedit]', el => {
     const g = group(el.dataset.fedit), f = g[0];
@@ -1254,6 +1254,19 @@ function editEvent(p, ev) {
       closeModal(); await reload(p.id);
     });
   };
+}
+
+// a marriage record attached to one spouse also shows on the other spouse's card
+function filesFor(p) {
+  const seen = new Set(p.files.map(f => f.id)), out = [...p.files];
+  for (const fam of S.families) {
+    if (fam.p1 !== p.id && fam.p2 !== p.id) continue;
+    const f = fam.facts?.marriage?.src && fileById(+fam.facts.marriage.src);
+    if (!f) continue;
+    for (const x of S.P.get(f.person_id).files)
+      if ((x.id === f.id || (f.grp && x.grp === f.grp)) && !seen.has(x.id)) { seen.add(x.id); out.push(x); }
+  }
+  return out;
 }
 
 // pages of one document share f.grp; a file without grp is its own group
