@@ -346,14 +346,17 @@ function layout(vis) {
     us.forEach((u, i) => { const x = Math.max((L[i] + R[i]) / 2, prev); setUnit(u, x); prev = x + uw(u) + d.gapU; });
   });
   // a couple where only one partner has parents in view: that partner stands on the parents' side,
-  // so their line doesn't drop under a parent's other family (no change to the order of units)
-  layers.forEach(us => us.forEach(u => {
+  // so their line doesn't drop under a parent's other family (no change to the order of units),
+  // unless that makes lines cross (e.g. both partners have children from other marriages)
+  layers.forEach((us, g) => us.forEach(u => {
     if (u.members.length !== 2) return;
     const [a, b] = u.members.map(m => nb(m, -1)), has = a.length ? 0 : b.length ? 1 : -1;
     if (has < 0 || (a.length && b.length)) return;
     const pc = (has ? b : a).reduce((s, x) => s + center(x), 0) / (has ? b : a).length;
     const c = u.x + uw(u) / 2;
-    if (has ? pc < c : pc > c) { u.members.reverse(); setUnit(u, u.x); }
+    if (!(has ? pc < c : pc > c)) return;
+    const before = local(g); u.members.reverse();
+    if (local(g) > before) u.members.reverse(); else setUnit(u, u.x);
   }));
   let minS = Infinity; pos.forEach(v => (minS = Math.min(minS, v)));
   const box = new Map();
