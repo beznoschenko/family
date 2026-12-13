@@ -102,8 +102,8 @@ const sexColor = p => (p.sex === 'm' ? '#3e6fa8' : p.sex === 'f' ? '#b0507a' : '
 function photoOf(p) {
   const f = p.photo_id && p.files.find(x => x.id === p.photo_id);
   if (!f) return null;
-  if (f.has_thumb) return `/files/${f.id}?thumb=1`;
-  return (f.mime || '').startsWith('image/') ? `/files/${f.id}` : null;
+  if (f.has_thumb) return `/files/${f.id}?thumb=1&v=${f.created}`;
+  return (f.mime || '').startsWith('image/') ? `/files/${f.id}?v=${f.created}` : null;
 }
 const CONF = { c: 'підтверджено', p: 'ймовірно', u: 'не підтверджено' };
 function fileById(id) {
@@ -114,7 +114,7 @@ function badge(fact) {
   if (!fact) return '';
   let s = fact.c ? `<span class="badge ${fact.c}">${CONF[fact.c]}</span>` : '';
   const f = fact.src && fileById(+fact.src);
-  if (f) s += ` <a href="/files/${f.id}" target="_blank" title="Джерело: ${esc(f.caption || f.orig_name)}">📎</a>`;
+  if (f) s += ` <a href="/files/${f.id}?v=${f.created}" target="_blank" title="Джерело: ${esc(f.caption || f.orig_name)}">📎</a>`;
   if (fact.note) {
     const n = fact.note.trim(), url = /^https?:\/\/\S+$/.test(n);
     s += `<span class="srcnote">📖 ${url ? `<a href="${esc(n)}" target="_blank" rel="noopener">${esc(trunc(n, 60))}</a>` : esc(n)}</span>`;
@@ -975,9 +975,9 @@ function openPerson(pid) {
     ${p.bio ? `<div class="sec"><h4>Біографія й нотатки</h4><div class="bio">${esc(p.bio)}</div></div>` : ''}
     <div class="sec"><h4>Документи й фото<span class="sp"></span><button data-a="upload">+ Додати</button></h4>
       <div class="files">${p.files.map(f => `<div class="file">${f.id === p.photo_id ? '<span class="star">★ головне</span>' : ''}
-        <div class="th" data-view="${f.id}">${f.has_thumb ? `<img src="/files/${f.id}?thumb=1" alt="">` : `<span>${(f.mime || '').includes('pdf') ? '📄' : '📎'}</span>`}</div>
+        <div class="th" data-view="${f.id}?v=${f.created}">${f.has_thumb ? `<img src="/files/${f.id}?thumb=1&v=${f.created}" alt="">` : `<span>${(f.mime || '').includes('pdf') ? '📄' : '📎'}</span>`}</div>
         <div class="cap">${esc(f.caption || f.orig_name)}<div class="muted">${f.kind === 'photo' ? 'фото' : 'документ'}</div>${f.source ? `<div class="muted">Звідки: ${esc(f.source)}</div>` : ''}${f.descr ? `<div class="fdescr">${esc(f.descr)}</div>` : ''}</div>
-        <div class="fx"><button data-fedit="${f.id}" title="Підпис, джерело, опис">✎</button>${f.has_thumb && f.id !== p.photo_id ? `<button data-fmain="${f.id}" title="Зробити головним фото">★</button>` : ''}<a href="/files/${f.id}?dl=1"><button title="Завантажити">⬇</button></a><button class="danger" data-fdel="${f.id}" title="Видалити">🗑</button></div></div>`).join('')}</div>
+        <div class="fx"><button data-fedit="${f.id}" title="Підпис, джерело, опис">✎</button>${f.has_thumb && f.id !== p.photo_id ? `<button data-fmain="${f.id}" title="Зробити головним фото">★</button>` : ''}<a href="/files/${f.id}?dl=1&v=${f.created}"><button title="Завантажити">⬇</button></a><button class="danger" data-fdel="${f.id}" title="Видалити">🗑</button></div></div>`).join('')}</div>
       ${p.files.length ? '' : '<div class="muted">Файлів немає</div>'}
     </div>
     <div class="sec"><button class="danger" data-a="delete">Видалити людину</button></div>
