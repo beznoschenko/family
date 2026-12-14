@@ -195,7 +195,9 @@ function loadViewState() {
 const DIM = { h: { W: 236, H: 62, gapIn: 6, gapU: 22, LG: 90 }, v: { W: 150, H: 206, gapIn: 12, gapU: 40, LG: 84 }, c: { W: 74, H: 96, gapIn: 8, gapU: 22, LG: 54 }, l: { W: 74, H: 96, gapIn: 8, gapU: 22, LG: 54 } };
 
 // when a marriage has no date, its first child's birth tells which marriage came first
-const famDate = f => f.marriage_date || f.children.map(c => S.P.get(c.person_id)?.birth_date).filter(d => d && !d.startsWith('--')).sort()[0] || '9999';
+// ...and with neither, a spouse's death closes the marriage (a widow's late husband was her earlier marriage)
+const famDate = f => f.marriage_date || f.children.map(c => S.P.get(c.person_id)?.birth_date).filter(d => d && !d.startsWith('--')).sort()[0]
+  || [f.p1, f.p2].map(p => S.P.get(p)?.death_date).filter(d => d && !d.startsWith('--')).sort()[0] || '9999';
 function arrangeUnit(comp) {
   if (comp.length === 1) return comp;
   const sexRank = x => ({ m: 0, '': 1, f: 2 }[S.P.get(x).sex] ?? 1);
@@ -415,7 +417,7 @@ const SVG_CSS = `
 .ttl{font:650 22px system-ui,sans-serif;fill:#2b2a27}
 .card.cat .bg,.card.cat:hover .bg,.card.cat.dead .bg,.card.cat.root .bg{fill:transparent;stroke:none}.cat:hover .head{stroke:#6f8a3c;stroke-width:2}.cat.root .head{stroke:#556b2f;stroke-width:3}
 .cat.dead .head,.cat.dead image{opacity:.7}.cn{font:650 10px system-ui,sans-serif;fill:#2b2a27}.cs{font:9px system-ui,sans-serif;fill:#7a756c}
-.mdot{fill:#d9534f;stroke:#fff;stroke-width:1.5;cursor:pointer}.mdot:hover{fill:#b52b27}`;
+.mdot{fill:#d9534f;stroke:#fff;stroke-width:1.5;cursor:pointer}.mnum{cursor:pointer}.mnum text{font:700 10px system-ui,sans-serif;fill:#fff;pointer-events:none}.mdot:hover{fill:#b52b27}`;
 
 const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 const pt = (g, s) => (S.mode === 'h' ? `${g},${s}` : `${s},${g}`);
@@ -508,17 +510,28 @@ function edgesSVG(L) {
     const cls = f.divorce_date ? 'ln div' : 'ln';
     const sc = gs.map(g => g.s0 + g.sS / 2);
     if (partners.length === 1) sc[0] = soloS(sc[0], gs[0].sS, kids.map(c => { const q = geo(L.box.get(c.person_id)); return q.s0 + q.sS / 2; }));
-    gs.forEach((g, i) => (out += `<path class="${cls}" d="M${pt(g.g1, sc[i])}L${pt(bg, sc[i])}"/>`));
-    if (partners.length === 2) out += `<path class="${cls}" d="M${pt(bg, sc[0])}L${pt(bg, sc[1])}"/>`;
+    const colour = FAM_COLORS[fi++ % FAM_COLORS.length]; // each family's lines to its children get their own colour
+    const col = `style="stroke:${colour}"`;
+    // a remarriage: its own colour from the spouses down to the children, and its number in the dot
+    const nthOf = p => { const fs = (S.spouseFams.get(p) || []).slice().sort((x, y) => famDate(x).localeCompare(famDate(y))); return fs.length > 1 ? fs.indexOf(f) + 1 : 0; };
+    const many = partners.length === 2 ? [f.p1, f.p2].sort((x, y) => spousesOf(y).length - spousesOf(x).length)[0] : null;
+    const nth = many ? nthOf(many) : 0;
+    const nthTip = many ? [f.p1, f.p2].filter(p => nthOf(p)).map(p => `${nthOf(p)}-й шлюб: ${esc(S.P.get(p)?.given || S.P.get(p)?.name || '')}`.trim()).join('; ') : '';
+    const bcol = nth ? col : '';
+    gs.forEach((g, i) => (out += `<path class="${cls}" ${bcol} d="M${pt(g.g1, sc[i])}L${pt(bg, sc[i])}"/>`));
+    if (partners.length === 2) out += `<path class="${cls}" ${bcol} d="M${pt(bg, sc[0])}L${pt(bg, sc[1])}"/>`;
     const dot = partners.length === 2 ? dotAt(f, sc[0], sc[1]) : null;
     if (partners.length === 2) { // marriage dot: click it to edit the marriage date and place
       const [x, y] = pt(bg, dot).split(',');
       const m = [fmtDate(f.marriage_date, f.marriage_q), f.marriage_place].filter(Boolean).join(', ');
-      out += `<circle class="mdot" data-fam="${f.id}" cx="${x}" cy="${y}" r="${'cl'.includes(S.mode) ? 4 : 5}"><title>${m ? '⚭ ' + esc(m) : 'Шлюб: дату не вказано'} — натисніть, щоб змінити</title></circle>`;
+      const small = 'cl'.includes(S.mode);
+      const tip = `<title>${nthTip ? nthTip + '. ' : ''}${m ? '⚭ ' + esc(m) : 'Шлюб: дату не вказано'} — натисніть, щоб змінити</title>`;
+      out += nth
+        ? `<g class="mnum" data-fam="${f.id}"><circle class="mdot" data-fam="${f.id}" cx="${x}" cy="${y}" r="${small ? 7 : 8}" style="fill:${colour}"/><text x="${x}" y="${+y + 3.5}" text-anchor="middle" data-fam="${f.id}">${nth}</text>${tip}</g>`
+        : `<circle class="mdot" data-fam="${f.id}" cx="${x}" cy="${y}" r="${small ? 4 : 5}">${tip}</circle>`;
     }
     if (!kids.length) continue;
     const a = dot ?? sc[0];
-    const col = `style="stroke:${FAM_COLORS[fi++ % FAM_COLORS.length]}"`; // each family's lines to its children get their own colour
     const kg = kids.map(c => ({ c, g: geo(L.box.get(c.person_id)) }));
     const cg = Math.min(...kg.map(k => k.g.g0));
     const [li, ln] = laneOf.get(f.id) || [0, 1];
