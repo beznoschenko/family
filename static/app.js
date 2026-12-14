@@ -207,7 +207,31 @@ function arrangeUnit(comp) {
     .sort((a, b) => famDate(a).localeCompare(famDate(b)));
   const sp = fams.map(f => partnerOf(f, center));
   const rest = comp.filter(x => x !== center && !sp.includes(x));
-  return [sp[0], center, ...sp.slice(1), ...rest];
+  const simple = [sp[0], center, ...sp.slice(1), ...rest];
+  // a chain of remarriages (a widow marrying a widower with wives of his own): try every order and keep
+  // spouses as close as possible, couples with children closest; earlier marriages stay to the left
+  if (comp.length > 7 || !rest.length) return simple;
+  const couples = [];
+  comp.forEach(x => (S.spouseFams.get(x) || []).forEach(f => {
+    const y = partnerOf(f, x);
+    if (inComp.has(y) && x < y) couples.push([x, y, f]);
+  }));
+  const byP = new Map(comp.map(x => [x, couples.filter(c => c[0] === x || c[1] === x)
+    .sort((a, b) => famDate(a[2]).localeCompare(famDate(b[2]))).map(c => (c[0] === x ? c[1] : c[0]))]));
+  const cost = ord => {
+    const at = new Map(ord.map((x, i) => [x, i]));
+    let c = 0;
+    couples.forEach(([x, y, f]) => { const dd = Math.abs(at.get(x) - at.get(y)) - 1; c += dd * dd * (f.children.length ? 300 : 100); });
+    byP.forEach((sps, x) => sps.forEach((s, i) => i && at.get(s) < at.get(sps[i - 1]) && (c += 1)));
+    return c;
+  };
+  let best = simple, bestC = cost(simple);
+  const perm = (left, acc) => {
+    if (!left.length) { const c = cost(acc); if (c < bestC) { bestC = c; best = acc; } return; }
+    left.forEach((x, i) => perm([...left.slice(0, i), ...left.slice(i + 1)], [...acc, x]));
+  };
+  perm(comp, []);
+  return best;
 }
 
 function layout(vis) {
@@ -421,6 +445,33 @@ const soloS = (s, sS, ks) => (ks.length ? s + Math.sign(ks.reduce((a, b) => a + 
 const FAM_COLORS = ['#8a7f6a', '#3e7cb1', '#c0702a', '#5f8f3a', '#9b5fa8', '#c0504d', '#2a9d8f', '#a8892a'];
 function edgesSVG(L) {
   let out = '', fi = 0;
+  // couples that don't stand side by side (remarriages): each gets its own bar, lower the wider it spans,
+  // so bars of different marriages don't run along each other
+  const centre = p => { const q = geo(L.box.get(p)); return q.s0 + q.sS / 2; };
+  const span = f => Math.abs(centre(f.p1) - centre(f.p2));
+  const both = S.families.filter(f => f.p1 && f.p2 && L.box.has(f.p1) && L.box.has(f.p2));
+  const barOff = new Map(both.map(f => {
+    const row = Math.round(geo(L.box.get(f.p1)).g1), lo = Math.min(centre(f.p1), centre(f.p2)), hi = lo + span(f);
+    const under = new Set(both.filter(h => h !== f && Math.round(geo(L.box.get(h.p1)).g1) === row && span(h) < span(f) - 1 &&
+      Math.max(centre(h.p1), centre(h.p2)) > lo + 1 && Math.min(centre(h.p1), centre(h.p2)) < hi - 1).map(span));
+    return [f.id, 12 + under.size * 8];
+  }));
+  // where the marriage dot goes: the middle of the bar, but never right under someone who isn't in this marriage
+  const dotAt = (f, s0, s1) => {
+    const mid = (s0 + s1) / 2, row = Math.round(geo(L.box.get(f.p1)).g1);
+    const others = [...L.box].filter(([p, b]) => p !== f.p1 && p !== f.p2 && Math.round(geo(b).g1) === row).map(([, b]) => geo(b))
+      .filter(q => q.s0 + q.sS > Math.min(s0, s1) && q.s0 < Math.max(s0, s1));
+    if (!others.some(q => mid > q.s0 - 3 && mid < q.s0 + q.sS + 3)) return mid;
+    // the gap between cards (partners' own cards included) nearest to the middle
+    const half = geo(L.box.get(f.p1)).sS / 2, gaps = [];
+    let prevEnd = Math.min(s0, s1) + half;
+    others.sort((a, b) => a.s0 - b.s0).forEach(q => { gaps.push((prevEnd + q.s0) / 2); prevEnd = q.s0 + q.sS; });
+    gaps.push((prevEnd + Math.max(s0, s1) - half) / 2);
+    // on a tie, next to the partner with fewer marriages (the other one's gaps hold their other marriages' dots)
+    const lone = spousesOf(f.p1).length <= spousesOf(f.p2).length ? s0 : s1;
+    const w = x => Math.abs(x - mid) + Math.abs(x - lone) / 100;
+    return gaps.reduce((a, b) => (w(b) < w(a) ? b : a));
+  };
   // families whose child lines share a gap get their own lane, so lines from different marriages don't merge
   const lanes = new Map(), laneOf = new Map();
   for (const f of S.families) {
@@ -431,6 +482,7 @@ function edgesSVG(L) {
     const ks = f.children.filter(c => L.box.has(c.person_id)).map(c => { const q = geo(L.box.get(c.person_id)); return q.s0 + q.sS / 2; });
     let sa = ps.reduce((a, p) => { const q = geo(L.box.get(p)); return a + q.s0 + q.sS / 2; }, 0) / ps.length;
     if (ps.length === 1) sa = soloS(sa, g.sS, ks);
+    else sa = dotAt(f, centre(ps[0]), centre(ps[1]));
     lanes.get(key).push({ f, s: sa, ks, lo: Math.min(sa, ...ks), hi: Math.max(sa, ...ks) });
   }
   lanes.forEach(arr => {
@@ -444,19 +496,20 @@ function edgesSVG(L) {
     const kids = f.children.filter(c => L.box.has(c.person_id));
     if (partners.length === 1 && !kids.length) continue;
     const gs = partners.map(p => geo(L.box.get(p)));
-    const bg = Math.max(...gs.map(g => g.g1)) + 12;
+    const bg = Math.max(...gs.map(g => g.g1)) + (barOff.get(f.id) ?? 12);
     const cls = f.divorce_date ? 'ln div' : 'ln';
     const sc = gs.map(g => g.s0 + g.sS / 2);
     if (partners.length === 1) sc[0] = soloS(sc[0], gs[0].sS, kids.map(c => { const q = geo(L.box.get(c.person_id)); return q.s0 + q.sS / 2; }));
     gs.forEach((g, i) => (out += `<path class="${cls}" d="M${pt(g.g1, sc[i])}L${pt(bg, sc[i])}"/>`));
     if (partners.length === 2) out += `<path class="${cls}" d="M${pt(bg, sc[0])}L${pt(bg, sc[1])}"/>`;
+    const dot = partners.length === 2 ? dotAt(f, sc[0], sc[1]) : null;
     if (partners.length === 2) { // marriage dot: click it to edit the marriage date and place
-      const [x, y] = pt(bg, (sc[0] + sc[1]) / 2).split(',');
+      const [x, y] = pt(bg, dot).split(',');
       const m = [fmtDate(f.marriage_date, f.marriage_q), f.marriage_place].filter(Boolean).join(', ');
       out += `<circle class="mdot" data-fam="${f.id}" cx="${x}" cy="${y}" r="${'cl'.includes(S.mode) ? 4 : 5}"><title>${m ? '⚭ ' + esc(m) : 'Шлюб: дату не вказано'} — натисніть, щоб змінити</title></circle>`;
     }
     if (!kids.length) continue;
-    const a = sc.reduce((x, y) => x + y, 0) / sc.length;
+    const a = dot ?? sc[0];
     const col = `style="stroke:${FAM_COLORS[fi++ % FAM_COLORS.length]}"`; // each family's lines to its children get their own colour
     const kg = kids.map(c => ({ c, g: geo(L.box.get(c.person_id)) }));
     const cg = Math.min(...kg.map(k => k.g.g0));
