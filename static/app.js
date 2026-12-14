@@ -351,16 +351,21 @@ function layout(vis) {
         }
         if (fixed) better = true;
       }
-      for (const u of us) {
-        if (u.members.length !== 2) continue;
+      for (const u of us) { // mirror a couple, or a whole chain of remarriages (descendants re-sorted to follow)
+        if (u.members.length < 2) continue;
         const before = local(g); u.members.reverse();
-        if (local(g) < before) better = true; else u.members.reverse();
+        if (local(g) < before) { better = true; continue; }
+        u.members.reverse();
+        const total = crossings(), keep = gs.filter(g2 => g2 > g).map(g2 => [g2, [...layers.get(g2)]]);
+        u.members.reverse(); sortDown(g);
+        if (crossings() < total) better = true;
+        else { u.members.reverse(); keep.forEach(([g2, a]) => layers.set(g2, a)); }
       }
     }
   }
   gs.forEach(placeLayer);
   // 2) pull units toward relatives while keeping order and spacing
-  sweeps((g, dir) => {
+  const pull = (g, dir) => {
     const us = layers.get(g), n = us.length;
     const want = us.map(u => { const v = desire(u, dir); return v == null ? u.x : v; });
     const L = [], R = [];
@@ -368,7 +373,10 @@ function layout(vis) {
     for (let i = n - 1; i >= 0; i--) R[i] = i < n - 1 ? Math.min(want[i], R[i + 1] - uw(us[i]) - d.gapU) : want[i];
     let prev = -Infinity;
     us.forEach((u, i) => { const x = Math.max((L[i] + R[i]) / 2, prev); setUnit(u, x); prev = x + uw(u) + d.gapU; });
-  });
+  };
+  sweeps(pull);
+  // last word to the children: each stands under their parents' marriage where there is room
+  gs.slice(1).forEach(g => pull(g, -1));
   // a couple where only one partner has parents in view: that partner stands on the parents' side,
   // so their line doesn't drop under a parent's other family (no change to the order of units),
   // unless that makes lines cross (e.g. both partners have children from other marriages)
